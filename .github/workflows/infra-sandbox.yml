@@ -59,6 +59,12 @@ jobs:
         with:
           tofu_version: ${{ env.TOFU_VERSION }}
 
+      # server.tf pins the box's Go to the MONOREPO's go.work (`file("../../go.work")`), which this
+      # repo does not carry: the box builds the public repo. Fetched read-only from public dev, so
+      # validate sees what an apply from the public checkout would.
+      - name: Fetch the public repo's go.work (server.tf reads it)
+        run: curl -fsSL --retry 3 -o go.work https://raw.githubusercontent.com/alethialabs-io/alethialabs/dev/go.work
+
       - name: OpenTofu Validate (no backend, no secrets)
         working-directory: ${{ env.TF_DIR }}
         run: |

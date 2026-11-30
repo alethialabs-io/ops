@@ -4,3 +4,4 @@ node_modules/
 *.tfstate.*
 tfplan
 *.tfplan
+go.work
