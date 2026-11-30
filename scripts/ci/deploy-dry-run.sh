@@ -36,12 +36,7 @@ verdict=0
 bash "$here/build-bundle.sh" "$IMAGE_TAG" "$BUNDLE_DIR"
 
 # 2. web's tags, read from the box (tags only), applied on the runner.
-mkdir -p "$OUT_DIR/web-tags"
-for svc in admin marketing blog; do
-	box "cat '$BOX_WEB_TAGS_DIR/$svc.image.env' 2>/dev/null || true" > "$OUT_DIR/web-tags/$svc.image.env"
-	[ -s "$OUT_DIR/web-tags/$svc.image.env" ] || rm -f "$OUT_DIR/web-tags/$svc.image.env"
-done
-bash "$here/web-image-tags.sh" "$OUT_DIR/env.deploy" "$OUT_DIR/web-tags"
+bash "$here/fetch-web-tags.sh"
 bash "$here/check-images.sh" "$IMAGE_TAG" "$OUT_DIR/env.deploy" || verdict=1
 
 # 3. Does the stack render with this .env? Rendered in the bundle, where the box would render it.

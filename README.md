@@ -84,7 +84,7 @@ All in `scripts/ci/`. Each that has logic has a `--self-test` that CI runs.
 | `assemble-env.sh` | Vault to `.env` on the runner. The `emit` list is the gate: a vault key reaches the box only if a line names it. |
 | `check-deploy-required-keys.py` | `deploy/prod/required-vault-keys.txt` and `assemble-env.sh`'s refusals name the same keys. |
 | `check-email-provider-keys.sh` | The vault-selected email transport has its keys. |
-| `web-image-tags.sh` | Applies `alethialabs-io/web`'s admin/marketing/blog tags to the `.env`. |
+| `fetch-web-tags.sh`, `web-image-tags.sh` | Read `alethialabs-io/web`'s admin/marketing/blog tags from the box and apply them to the `.env`. |
 | `build-bundle.sh` | Public `docker-compose.yml` at the sha plus this repo's overlays. |
 | `check-images.sh` | Every image the stack pulls exists at the sha. |
 | `box-known-hosts.sh`, `lib-box.sh` | The pinned-host-key ssh door to the box. |

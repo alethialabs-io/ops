@@ -22,7 +22,7 @@ Until cutover step 8 deletes them there, the public copies still run production;
 | `.github/workflows/deploy.yml` | jobs `deploy`, `smoke`, `report-failure` of `.github/workflows/deploy-console.yml` | Receives `{sha, apps}` by `repository_dispatch`; builds nothing; gated on `OPS_DEPLOY_ARMED`. |
 | `.github/workflows/backup-box-setup.yml` | same path | `BOX_DIR=/opt/alethia-hosted/deploy/prod/backup`; host key must be pinned; in-flight check covers both deploys. |
 
-New here (no public counterpart): `scripts/ci/{box-known-hosts,lib-box,web-image-tags,env-digest,build-bundle,check-images,deploy-dry-run,render-check}.sh`,
+New here (no public counterpart): `scripts/ci/{box-known-hosts,lib-box,fetch-web-tags,web-image-tags,env-digest,build-bundle,check-images,deploy-dry-run,render-check}.sh`,
 `.github/workflows/{deploy-dry-run,ci}.yml`, `.mergify.yml`.
 
 **Not copied, and still read from the public repo at the deployed sha:** the base

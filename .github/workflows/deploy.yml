@@ -191,15 +191,7 @@ jobs:
         env:
           OUT_DIR: ${{ runner.temp }}/deploy
         run: |
-          set -euo pipefail
-          . scripts/ci/lib-box.sh
-          box_init "$OUT_DIR"
-          mkdir -p "$OUT_DIR/web-tags"
-          for svc in admin marketing blog; do
-            box "cat '$BOX_WEB_TAGS_DIR/$svc.image.env' 2>/dev/null || true" > "$OUT_DIR/web-tags/$svc.image.env"
-            [ -s "$OUT_DIR/web-tags/$svc.image.env" ] || rm -f "$OUT_DIR/web-tags/$svc.image.env"
-          done
-          bash scripts/ci/web-image-tags.sh "$OUT_DIR/env.deploy" "$OUT_DIR/web-tags"
+          bash scripts/ci/fetch-web-tags.sh
           bash scripts/ci/check-images.sh "$IMAGE_TAG" "$OUT_DIR/env.deploy"
 
       - name: Build the bundle
