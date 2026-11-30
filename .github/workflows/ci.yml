@@ -1,0 +1,116 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# CI for ops. Hermetic: no secrets, no OIDC, no environment, no box. Every PR into main and every
+# push to main. `CI required` is the single required check (Mergify's merge condition, and the main
+# ruleset's once one exists): it needs every other job, so adding a job here makes it required.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: shellcheck --version
+      - run: shellcheck -x scripts/ci/*.sh deploy/prod/backup/*.sh deploy/prod/backup/ops/*.sh
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Pinned to a release tag; the script verifies nothing itself, so the tag is the pin.
+      - name: Install actionlint 1.7.7
+        run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+      - run: ./actionlint -color
+
+  self-tests:
+    name: Script self-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # Each self-test's EXIT CODE is the verdict; the output is the report.
+      - run: bash scripts/ci/box-known-hosts.sh --self-test
+      - run: bash scripts/ci/web-image-tags.sh --self-test
+      - run: bash scripts/ci/env-digest.sh --self-test
+      - run: bash scripts/ci/check-email-provider-keys.sh --self-test
+      - run: python3 scripts/ci/check-deploy-required-keys.py
+      - run: node scripts/deploy-failure-report.mjs --self-test
+      - run: bash deploy/prod/backup/backup.sh --self-test
+      - run: bash deploy/prod/backup/ops/setup-box.sh --self-test
+      - run: bash deploy/prod/backup/ops/generate-age-identities.sh --self-test
+      # The workflows that may touch production must stay dispatch-only (or dispatch-from-public),
+      # and nothing in this repo may fall back to trusting a host key on first use.
+      - name: Production workflows have no push, schedule or pull_request trigger
+        run: |
+          set -euo pipefail
+          bad=0
+          for wf in .github/workflows/deploy.yml .github/workflows/deploy-dry-run.yml .github/workflows/backup-box-setup.yml; do
+            # The triggers, read as the 2-space keys under a top-level `on:` MAPPING. Any other
+            # spelling of `on` (inline list, scalar) yields nothing here and is refused, not passed.
+            triggers="$(awk '/^on:[[:space:]]*$/{f=1;next} f&&/^[^[:space:]#]/{f=0} f&&/^  [a-z_]+:/{sub(/:.*/,"");gsub(/ /,"");print}' "$wf" | sort -u | tr '\n' ' ')"
+            other="$(printf '%s' "$triggers" | tr ' ' '\n' | sed '/^$/d' | grep -vxE 'workflow_dispatch|repository_dispatch' || true)"
+            if [ -n "$triggers" ] && [ -z "$other" ]; then
+              echo "✓ $wf: $triggers"
+            else
+              echo "::error::$wf must be triggered by workflow_dispatch/repository_dispatch only (found: ${triggers:-nothing parseable})"; bad=1
+            fi
+          done
+          if grep -rn 'StrictHostKeyChecking=\(accept-new\|no\)' scripts .github deploy; then
+            echo "::error::a host key must be pinned, never accepted on first use"; bad=1
+          fi
+          exit "$bad"
+
+  render:
+    name: The hosted stack renders at the pinned public sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash scripts/ci/render-check.sh
+
+  required:
+    name: CI required
+    if: ${{ always() }}
+    needs: [shellcheck, actionlint, self-tests, render]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a required job concluded '$r'"
+              exit 1
+            fi
+          done

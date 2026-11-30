@@ -1,0 +1,29 @@
+# Mergify merges every ready PR into main once CI passes; nobody merges by hand.
+#
+# Same shape as alethialabs-io/web's (and the monorepo's dev queue): a non-draft PR with no unresolved
+# review threads is queued automatically, re-tested on top of main in the queue, and squash-merged
+# when `CI required` (shellcheck, actionlint, the self-tests, the compose render) passes. Mergify
+# reads this file from main, so it binds from the first merge after it lands.
+#
+# A merge here changes what the NEXT production deploy runs, but deploys nothing by itself: every
+# workflow that reaches the box is dispatch-only (CI asserts it).
+queue_rules:
+  - name: main
+    batch_size: 1
+    queue_conditions:
+      - base = main
+      - "-draft"
+      - "#review-threads-unresolved = 0"
+    merge_conditions:
+      - "check-success=CI required"
+    merge_method: squash
+
+pull_request_rules:
+  - name: auto-queue every ready PR into main
+    conditions:
+      - base = main
+      - "-draft"
+      - "#review-threads-unresolved = 0"
+    actions:
+      queue:
+        name: main
