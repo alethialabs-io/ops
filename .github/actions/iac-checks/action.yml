@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Static IaC checks for a single OpenTofu stack/template dir — fmt + lint + security.
+# Credential-free by design, so it is safe on contributor PRs (the repo never puts cloud/state
+# secrets on PR jobs). The caller must have already run setup-opentofu (so `tofu` is on PATH).
+
+name: IaC checks
+description: tofu fmt-check + tflint + Trivy config scan over a Terraform/OpenTofu directory.
+
+inputs:
+  working-directory:
+    description: Directory to check (an OpenTofu stack or template root).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: tofu fmt (check)
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: tofu fmt -check -recursive
+
+    # Install tflint LATEST from its release assets (not terraform-linters/setup-tflint@v4 — that
+    # action's default `path` input regressed, $HOME/~ unexpanded, failing before tflint runs). We track
+    # latest rather than pin: pinning only meant chasing version bumps, and we don't support legacy.
+    # The upstream install_linux.sh used to do this and now 404s (#4802); `releases/latest/download`
+    # is GitHub's own stable redirect, and the zip is checked against the release's checksums.txt.
+    # Every download retries: a single `curl: (35) Connection reset by peer` on the release CDN once
+    # red the staging→main promotion (#5346) with every real check green. `--retry-all-errors` covers
+    # connection resets, which plain `--retry` does not treat as transient.
+    - name: Setup tflint
+      shell: bash
+      run: |
+        tmp="$(mktemp -d)"
+        base=https://github.com/terraform-linters/tflint/releases/latest/download
+        dl() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 "$@"; }
+        dl -o "$tmp/tflint_linux_amd64.zip" "$base/tflint_linux_amd64.zip"
+        dl -o "$tmp/checksums.txt" "$base/checksums.txt"
+        (cd "$tmp" && grep ' tflint_linux_amd64.zip$' checksums.txt | sha256sum -c -)
+        unzip -q "$tmp/tflint_linux_amd64.zip" -d "$tmp"
+        sudo install -m 0755 "$tmp/tflint" /usr/local/bin/tflint
+        tflint --version
+
+    - name: tflint
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TFLINT_CONFIG_FILE: ${{ github.workspace }}/infra/.tflint.hcl
+        # `tflint --init` fetches each ruleset declared in infra/.tflint.hcl (aws, google, azurerm)
+        # from the GitHub releases API. Unauthenticated, that spends the RUNNER'S SHARED EGRESS IP
+        # quota — 60/hr for every job on that IP, not per-repo — so three plugins × the six-cloud
+        # matrix is 18+ anonymous calls per PR, and an exhausted IP 403s here and reds
+        # `check (<cloud>)` for reasons unrelated to the diff. tflint reads GITHUB_TOKEN and moves
+        # the spend onto the job's own token (5000/hr). Every workflow calling this action grants
+        # `contents: read` — a composite action cannot widen its caller's token, so if one ever
+        # stops, this silently falls back to anonymous.
+        GITHUB_TOKEN: ${{ github.token }}
+      # Gate on ERRORS only — the templates carry many style warnings (unused declarations, missing
+      # version constraints); tflint exits 2 on ANY finding by default, so limit the non-zero exit to
+      # real errors (matches the staging/main version; dev's copy was missing this).
+      run: |
+        tflint --init
+        tflint --recursive --format compact --minimum-failure-severity=error
+
+    # Install Trivy LATEST via its official installer — NOT aquasecurity/trivy-action / setup-trivy
+    # (those actions keep deleting the sub-version tags their releases pin, breaking the job at
+    # action-resolution time) and no longer a pinned binary either: version-pinning just meant chasing
+    # bumps, and we don't support legacy. The installer fetches the current release straight to PATH.
+    - name: Setup Trivy
+      shell: bash
+      run: |
+        # The installer itself downloads the release; retry the whole install, not just the script fetch.
+        for attempt in 1 2 3 4 5; do
+          if curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 \
+              https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+              | sh -s -- -b /usr/local/bin; then
+            break
+          fi
+          [ "$attempt" = 5 ] && { echo "::error::Trivy install failed after 5 attempts"; exit 1; }
+          echo "::warning::Trivy install attempt $attempt failed — retrying"
+          sleep $((attempt * 3))
+        done
+        trivy --version
+
+    - name: Trivy config scan (Terraform misconfig)
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TRIVY_CONFIG: ${{ github.workspace }}/infra/.trivy.yaml
+        # Reviewed check-ID suppressions — the WORKING mechanism. The config-file
+        # `misconfiguration.exclude` key is a silent no-op in current Trivy, so suppressions live in
+        # a .trivyignore that Trivy actually honours. Absolute path (each stack runs from its own dir).
+        TRIVY_IGNOREFILE: ${{ github.workspace }}/infra/.trivyignore
+        TRIVY_EXIT_CODE: "1"
+        TRIVY_SEVERITY: HIGH,CRITICAL
+        # Scan OUR templates only, not third-party code: trivy v0.5x+ RESOLVES + downloads remote
+        # modules (terraform-aws-modules/*) and scans them — misconfigs there aren't ours to fix and
+        # broke the job. Exclude downloaded modules + skip any local .terraform. (trivy v0.28 via the
+        # old action didn't resolve remote modules, so this restores that intent.)
+        TRIVY_TF_EXCLUDE_DOWNLOADED_MODULES: "true"
+        TRIVY_SKIP_DIRS: "**/.terraform"
+      run: trivy config .
+
+    # `tofu test` for stacks that ship *.tftest.hcl. Those use mock_provider, so they stay
+    # credential-free like everything else here and are safe on contributor PRs.
+    #
+    # This exists because `check` blocks are the repo's stated way to assert a resource's
+    # invariants (infra/README.md rule 2), and nothing has ever verified that a check can
+    # actually FAIL. infra/sandbox shipped one comparing a set of NUMBERs against a set of
+    # STRINGs — permanently true, therefore useless — and a memory budget that had drifted
+    # 3x from the measurement. A guard nobody has watched fail is not a guard.
+    - name: tofu test (only where a stack ships tests)
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        shopt -s nullglob
+        tests=(*.tftest.hcl tests/*.tftest.hcl)
+        if [ ${#tests[@]} -eq 0 ]; then
+          echo "no *.tftest.hcl here — skipping"
+          exit 0
+        fi
+        echo "running ${#tests[@]} test file(s)"
+        # -backend=false: no state and no credentials; providers still download.
+        tofu init -backend=false -input=false
+        # Via the shared runner, not a bare `tofu test`: this is the SECOND place `tofu test` runs
+        # against the same directory, so a chart-fetch flake guarded only in infra-templates.yml
+        # would still red the identical check here, one step later. See the script for #2754.
+        "${{ github.workspace }}/scripts/ci/tofu-test-retry-fetch.sh" "$(basename "${{ inputs.working-directory }}")"
