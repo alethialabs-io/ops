@@ -26,6 +26,7 @@ whose sha line `scripts/ci/render-check.sh` reads.
 | `.github/workflows/infra-sandbox.yml` | The `box-scripts` job is dropped: it tests `scripts/env.sh`, `scripts/box/` and the `.claude` hooks, which run the box from the public repo and stay there. Validate first fetches the public repo's `go.work`, because `server.tf` pins the box's Go version to it: this stack describes a box that builds the PUBLIC repo and is brought up by its `pnpm env:box`, so it may be better left there (open question for the maintainer). |
 | `.github/workflows/deploy-e2e-issuer.yml` | `main` instead of `dev` (ops has no `dev`). The job needs `OPS_ESTATE_ARMED=true`. |
 | `.github/workflows/spend-report.yml` | The job needs `OPS_ESTATE_ARMED=true`. The GCP step prefers `SPEND_GCP_WIF_PROVIDER` (the report's own provider, `infra/gcp-e2e`) over `E2E_GCP_WIF_PROVIDER`, which admits only the public repo. (The same GCP change is in the public copy.) |
+| `.github/workflows/backup-status.yml` + `scripts/backup-status-result.mjs` | Unchanged apart from the header. Not disarmed (read-only). Needs the variables `BACKUP_READER_ROLE_ARN` and `BACKUP_S3_BUCKET` here. The public programme ledger reads its artifacts through the CI App (Actions: read). |
 | `.github/workflows/restore-drill.yml` | The `drill` job needs `OPS_ESTATE_ARMED=true`. The evidence is collected into a checkout of public `dev` and the PR is opened there with the App token; there is no `github.token` fallback, because this repo's token cannot open a PR in another repo. The tracking issue opens here. |
 | `apps/e2e-issuer/**`, `scripts/spend-report/**` | Verbatim, except `scripts/spend-report/README.md`'s GCP apply step (the new provider and `SPEND_GCP_WIF_PROVIDER`). |
 | `scripts/gmail-inbox/**` | Verbatim, without `node_modules`. Not a workspace member. |
@@ -75,4 +76,4 @@ This repo was created after GitHub's immutable-subject change, so its tokens car
 2. Set the secrets above. Set `OPS_ESTATE_ARMED=true` here in the same sitting as the public copies
    of `spend-report.yml`, `restore-drill.yml` and `deploy-e2e-issuer.yml` are disabled or deleted.
 3. **Apply 2 (ops only)**: drop `alethialabs-io/alethialabs` from each list. `backup-reader` is also
-   used by the public `backup-status.yml`, which must move here first. Then delete the public copies.
+   used by the public `backup-status.yml`; its copy here must have passed on `main` first. Then delete the public copies.
