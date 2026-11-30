@@ -1,4 +1,105 @@
 # ops
 
-Private operations repo for Alethia Labs: the hosted production deploy, its box and its backups
-(#7971). Bootstrapped from the public monorepo by copy; see the bootstrap PR.
+Private operations repo for Alethia Labs. It owns the **hosted production deploy** of
+alethialabs.io: what runs on the production box, how it gets there, and the box's backups (#7971,
+design option (a)). It builds nothing. The public monorepo `alethialabs-io/alethialabs` builds and
+publishes every image; this repo pulls them by commit and rolls them out.
+
+> **Status: copied, not live.** Everything here was copied from the public repo at the commit in
+> [`UPSTREAM.md`](UPSTREAM.md) (cutover step 2, P3). Production is still deployed by the public
+> repo's `Deploy Console` workflow from the `/opt/alethia` clone. Nothing in this repo has touched the
+> box, and the real deploy here is disarmed until the founder schedules the first roll (P4).
+
+## How a release reaches production (after the cutover)
+
+1. A promotion merges into public `main`.
+2. Public `publish-images` builds or retags every `ghcr.io/alethialabs-io/<img>:<sha>`, then sends
+   `repository_dispatch` type `deploy` with `{sha, apps}` to this repo (public proposal #2).
+3. [`deploy.yml`](.github/workflows/deploy.yml) here:
+   - **`resolve`**: refuses unless `OPS_DEPLOY_ARMED` is `true`, validates the payload, checks the
+     sha is on public `main`, and checks every image exists at that sha. No secrets.
+   - **`deploy`** (`environment: production`): OIDC into the read-only vault role, assembles
+     `.env` on the runner, applies web's image tags, ships the bundle to `/opt/alethia-hosted` over
+     ssh with a **pinned** host key, and rolls: pull, up, provenance, Caddy, cloudflared, served-URL
+     poll.
+   - **`smoke`**: the 13-check post-deploy smoke, from a checkout of the public repo at the sha.
+   - **`report-failure`**: opens or updates an issue here.
+4. Rollback: dispatch `deploy.yml` by hand with an earlier `sha`. Migrations are forward-only.
+
+### What is on the box
+
+`/opt/alethia-hosted/` is a **bundle**, not a git clone:
+
+| Path | From |
+|---|---|
+| `docker-compose.yml` | the public repo, at the deployed sha |
+| `deploy/prod/{docker-compose.prod.yml,docker-compose.tunnel.yml,Caddyfile,Caddyfile.tunnel}` | this repo |
+| `deploy/prod/backup/**` | this repo (systemd units run `backup.sh` from here after P6) |
+| `.env` | the vault, assembled on the runner (0600) |
+| `BUNDLE` | which public sha and which ops sha were shipped |
+
+The compose project is `name: alethia`, so the volumes stay `alethia_*` whichever directory runs
+`up`. `/opt/alethia` (the old public clone) stays on disk until 30 days after cutover step 8 (P10).
+
+## Workflows
+
+| Workflow | Trigger | Reaches the box? |
+|---|---|---|
+| [`ci.yml`](.github/workflows/ci.yml) | PRs and pushes to `main` | No. shellcheck, actionlint, every script self-test, and a compose render at the pinned public sha. `CI required` is the one required check. |
+| [`deploy.yml`](.github/workflows/deploy.yml) | `repository_dispatch: deploy`, `workflow_dispatch` | Yes, but **only when `OPS_DEPLOY_ARMED=true`**. Unset today. |
+| [`deploy-dry-run.yml`](.github/workflows/deploy-dry-run.yml) | `workflow_dispatch` only | Reads only: three web image-tag files and per-key digests of the live `.env`. Writes nothing. |
+| [`backup-box-setup.yml`](.github/workflows/backup-box-setup.yml) | `workflow_dispatch` only | Yes (`mode=apply` installs the backup units). Works only after P4 has put the bundle on the box. |
+
+CI fails if any of the last three gains a `push`, `schedule` or `pull_request` trigger, or if
+anything in the repo falls back to accepting a host key on first use.
+
+### The dry run
+
+`deploy-dry-run.yml` answers "would an ops deploy ship exactly what production runs?" without
+changing anything. It assembles `.env` from the vault (no value printed), builds the bundle, checks
+the images, runs `docker compose … config -q`, and compares the assembled `.env` with the live
+`/opt/alethia/.env` **by per-key sha256 digest computed on the box**. It prints only key names. Green
+means the stack renders and every key and value matches. `sha` defaults to the newest successful
+public Deploy Console run's commit.
+
+## Configuration
+
+Nothing here is a secret. Secrets stay in the AWS vault `alethia/prod/env`, read over OIDC.
+
+| Name | Kind | What |
+|---|---|---|
+| `production` | environment | Restricted to `main` by a deployment branch policy. No secrets. |
+| `DEPLOY_READER_ROLE_ARN` | variable | The `alethia-deploy-reader` role. Its trust must name `repo:alethialabs-io/ops:environment:production` first (public #8068). |
+| `PROD_BOX_SSH_HOST_KEY` | variable | The box's known_hosts line(s), `<host> <type> <base64>`. Required: unset refuses. See [`scripts/ci/box-known-hosts.sh`](scripts/ci/box-known-hosts.sh) for how to capture it. |
+| `OPS_DEPLOY_ARMED` | variable | `true` arms `deploy.yml`. Set it for P4 only, by a person. |
+| `BACKUP_S3_BUCKET`, `BACKUP_S3_SSE_KMS_KEY_ID`, `BACKUP_AGE_RECIPIENTS` | variables | For `backup-box-setup.yml` (outputs of `infra/backup-account`). |
+| `PUBLIC_APP_URL` | variable, optional | The smoke's base URL. Default `https://alethialabs.io`. |
+
+## Scripts
+
+All in `scripts/ci/`. Each that has logic has a `--self-test` that CI runs.
+
+| Script | Does |
+|---|---|
+| `assemble-env.sh` | Vault to `.env` on the runner. The `emit` list is the gate: a vault key reaches the box only if a line names it. |
+| `check-deploy-required-keys.py` | `deploy/prod/required-vault-keys.txt` and `assemble-env.sh`'s refusals name the same keys. |
+| `check-email-provider-keys.sh` | The vault-selected email transport has its keys. |
+| `web-image-tags.sh` | Applies `alethialabs-io/web`'s admin/marketing/blog tags to the `.env`. |
+| `build-bundle.sh` | Public `docker-compose.yml` at the sha plus this repo's overlays. |
+| `check-images.sh` | Every image the stack pulls exists at the sha. |
+| `box-known-hosts.sh`, `lib-box.sh` | The pinned-host-key ssh door to the box. |
+| `deploy-roll.sh` | The real roll. Called only by `deploy.yml`. |
+| `deploy-dry-run.sh`, `env-digest.sh` | The dry run, and the value-free `.env` comparison. |
+| `render-check.sh` | The compose render CI runs. |
+
+Never add `set -x` to any of them: several hold the whole vault in a variable.
+
+## Landing changes
+
+Open a non-draft PR into `main`. Mergify ([`.mergify.yml`](.mergify.yml), the same shape as
+`alethialabs-io/web`'s) queues it when it has no unresolved review threads and squash-merges it once
+`CI required` passes. Do not merge by hand. A merge changes what the **next** deploy ships but
+deploys nothing by itself.
+
+While the public copies still exist, a change to them must be ported here and the sha in
+[`UPSTREAM.md`](UPSTREAM.md) bumped.
