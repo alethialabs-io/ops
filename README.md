@@ -62,6 +62,25 @@ the images, runs `docker compose … config -q`, and compares the assembled `.en
 means the stack renders and every key and value matches. `sha` defaults to the newest successful
 public Deploy Console run's commit.
 
+## The company estate (#7970)
+
+This repo also owns the company's own estate stacks, their workflows and their scripts, moved from
+the public repo at the same paths: `infra/{aws-oidc,backup-account,books-archive,email-ses,email-ses-account,github,sandbox,e2e-issuer}`,
+`apps/e2e-issuer`, `scripts/spend-report`, `scripts/gmail-inbox`, `scripts/ops/restore-drill*.sh`.
+[`UPSTREAM-7970.md`](UPSTREAM-7970.md) lists every file, every change, the GitHub settings and the
+OIDC cutover. The e2e cloud-account stacks (`infra/{aws,azure,gcp}-e2e`) stay public.
+
+| Workflow | Trigger | Reaches a cloud? |
+|---|---|---|
+| `infra-*.yml` | PRs and pushes touching the stack | No. Validate, test and IaC checks with no backend and no secrets. Applies are by hand: `tofu plan -out=tfplan`, read it, `tofu apply tfplan`. |
+| [`spend-report.yml`](.github/workflows/spend-report.yml) | weekly schedule, `workflow_dispatch` | Yes, read-only billing APIs over OIDC. **Disarmed** until `OPS_ESTATE_ARMED=true`. |
+| [`restore-drill.yml`](.github/workflows/restore-drill.yml) | weekly schedule, `workflow_dispatch`; its hermetic self-test on PRs | Yes, launches the drill instance. **Disarmed** until `OPS_ESTATE_ARMED=true`. |
+| [`deploy-e2e-issuer.yml`](.github/workflows/deploy-e2e-issuer.yml) | push to `main` under `apps/e2e-issuer/**`, `workflow_dispatch` | Yes, deploys the Worker. **Disarmed** until `OPS_ESTATE_ARMED=true`. |
+| [`backup-status.yml`](.github/workflows/backup-status.yml) | daily schedule, `workflow_dispatch` | Reads the backup pointer over OIDC. Scheduled runs only when armed; a dispatch always runs. |
+
+Each stack's `backend.hcl.example` names the same S3 state the public copy used. **Never apply the
+same stack from both repos.**
+
 ## Configuration
 
 Nothing here is a secret. Secrets stay in the AWS vault `alethia/prod/env`, read over OIDC.
