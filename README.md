@@ -65,10 +65,10 @@ public Deploy Console run's commit.
 ## The company estate (#7970)
 
 This repo also owns the company's own estate stacks, their workflows and their scripts, moved from
-the public repo at the same paths: `infra/{aws-oidc,backup-account,books-archive,email-ses,email-ses-account}`,
+the public repo at the same paths: `infra/{aws-oidc,backup-account,books-archive,email-ses-account}`,
 `scripts/spend-report`, `scripts/gmail-inbox`, and copies of `scripts/ops/restore-drill*.sh` (the drill
-instance still clones and runs the public ones). `infra/github`, `infra/sandbox` and the E2E issuer
-have not moved yet: something in the public repo still reads them.
+instance still clones and runs the public ones). `infra/github`, `infra/sandbox`, `infra/email-ses` and the E2E
+issuer have not moved yet: something in the public repo still reads them.
 [`UPSTREAM-7970.md`](UPSTREAM-7970.md) lists every file, every change, the GitHub settings and the
 OIDC cutover. The e2e cloud-account stacks (`infra/{aws,azure,gcp}-e2e`) stay public.
 
