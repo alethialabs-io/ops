@@ -50,28 +50,6 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
-  apps/e2e-issuer:
-    dependencies:
-      '@repo/workload-identity':
-        specifier: workspace:*
-        version: link:../../packages/workload-identity
-    devDependencies:
-      '@repo/eslint-config':
-        specifier: workspace:*
-        version: link:../../packages/eslint-config
-      '@repo/typescript-config':
-        specifier: workspace:*
-        version: link:../../packages/typescript-config
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
-      vitest:
-        specifier: ^4.1.12
-        version: 4.1.12(@types/node@20.19.43)(vite@7.3.7(@types/node@20.19.43)(tsx@4.23.15))
-
   packages/email:
     dependencies:
       '@aws-sdk/client-sesv2':
@@ -149,28 +127,6 @@ importers:
         version: 8.74.0(eslint@9.39.5)(typescript@5.9.3)
 
   packages/typescript-config: {}
-
-  packages/workload-identity:
-    dependencies:
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@repo/eslint-config':
-        specifier: workspace:*
-        version: link:../eslint-config
-      '@repo/typescript-config':
-        specifier: workspace:*
-        version: link:../typescript-config
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
-      vitest:
-        specifier: ^4.1.12
-        version: 4.1.12(@types/node@20.19.43)(vite@7.3.7(@types/node@20.19.43)(tsx@4.23.15))
 
   scripts/spend-report:
     dependencies:

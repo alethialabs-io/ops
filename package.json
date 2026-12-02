@@ -2,7 +2,7 @@
   "name": "alethia-ops",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "The JS members ops runs: the E2E assertion issuer and the weekly spend report, with the shared packages they import copied from the public monorepo (see UPSTREAM-7970.md; `next` is here only to satisfy next-runtime-env's peer at the public repo's version).",
+  "description": "The JS member ops runs: the weekly spend report, with the shared packages it imports copied from the public monorepo (see UPSTREAM-7970.md; `next` is here only to satisfy next-runtime-env's peer at the public repo's version).",
   "packageManager": "pnpm@9.15.0",
   "engines": {
     "node": ">=22"
