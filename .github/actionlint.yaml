@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# actionlint's bundled metadata for aws-actions/configure-aws-credentials@v6 predates the two inputs
+# spend-report.yml uses for its second (e2e-account) credential set. Both are real: the public repo's
+# runs of the same file configure that profile successfully. Ignored for that one file only.
+paths:
+  .github/workflows/spend-report.yml:
+    ignore:
+      - 'input "aws-profile" is not defined'
+      - 'input "translate-env-variables" is not defined'

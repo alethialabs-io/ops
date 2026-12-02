@@ -1,0 +1,77 @@
+name: Infra - Sandbox
+
+# The developer sandbox box (infra/sandbox) — validate + lint only.
+#
+# (ops copy, #7970: the public repo's `box-scripts` job is not here. It tests scripts/env.sh,
+# scripts/box/*.sh and the .claude hooks, which run the box from the public repo and stay there.)
+#
+# NO apply job, deliberately, unlike every other infra-*.yml here. This stack is a
+# personal dev box created and reaped from a laptop by `pnpm env:box` / `pnpm env:reap`;
+# there is no shared state backend for CI to converge (state is local and gitignored),
+# and an automated apply would fight the reap cycle. `tofu apply` for this stack is a
+# human action, per the repo's IaC rules.
+
+on:
+  pull_request:
+    paths:
+      - 'infra/sandbox/**'
+      - '.github/workflows/infra-sandbox.yml'
+      - '.github/actions/iac-checks/**'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/sandbox/**'
+
+# A superseded run is not evidence about the head of the branch, and while it keeps a runner it is
+# denying one to the run that is. `ci.yml` and `addon-render-determinism.yml` have carried this
+# since they were written; these seven did not, and the gap only became expensive when the queue
+# started landing PRs faster than a run takes to finish.
+#
+# MEASURED 2026-09-02 19:2xZ, with the dev queue draining: 48 runs queued against 2 in progress,
+# and the single largest group was 23 runs headed `dev` — the standing `dev → staging` promotion
+# PR #3562, which re-triggers every `pull_request` workflow on EVERY merge into dev. `CI` had
+# already cancelled its own superseded runs and showed 1; these seven each showed a full stack.
+#
+# Scoped to `github.ref`, and cancelling only on `pull_request`, so this only ever cancels an OLDER
+# run of the SAME workflow on the SAME PR — the ordinary "I pushed again" case. It cannot cancel a
+# run for a different ref, and it never cancels a push.
+# CONCURRENCY HYGIENE (2026-11-22): `cancel-in-progress` is true only for `pull_request`, so a push to
+# the deploy branch (an apply) is never cancelled mid-flight; push runs on one ref still SERIALISE,
+# and a newer push replaces a still-PENDING one, which is the apply that would have been superseded
+# anyway. `github.event_name` is in the group so a dispatch never shares a group with a push.
+concurrency:
+  group: infra-sandbox-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  TF_DIR: infra/sandbox
+  TOFU_VERSION: "1.10.10"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      # server.tf pins the box's Go to the MONOREPO's go.work (`file("../../go.work")`), which this
+      # repo does not carry: the box builds the public repo. Fetched read-only from public dev, so
+      # validate sees what an apply from the public checkout would.
+      - name: Fetch the public repo's go.work (server.tf reads it)
+        run: curl -fsSL --retry 3 -o go.work https://raw.githubusercontent.com/alethialabs-io/alethialabs/dev/go.work
+
+      - name: OpenTofu Validate (no backend, no secrets)
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          tofu init -backend=false
+          tofu validate
+
+      - name: IaC checks (fmt + tflint + Trivy)
+        uses: ./.github/actions/iac-checks
+        with:
+          working-directory: ${{ env.TF_DIR }}

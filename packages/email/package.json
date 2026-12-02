@@ -1,0 +1,36 @@
+{
+  "name": "@repo/email",
+  "version": "0.1.1",
+  "description": "Transactional email for the Alethia web apps: templates and the send helper.",
+  "private": true,
+  "exports": {
+    "./send": "./src/send.ts",
+    "./config": "./src/config.ts",
+    "./components/theme": "./src/components/theme.ts",
+    "./components/*": "./src/components/*.tsx"
+  },
+  "scripts": {
+    "lint": "eslint . --max-warnings 0",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-sesv2": "^3.1171.0",
+    "@react-email/components": "^1.0.12",
+    "next-runtime-env": "^3.3.0",
+    "nodemailer": "10.6.0"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@repo/eslint-config": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "^20",
+    "@types/react": "19.3.0",
+    "eslint": "^9.39.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "5.9.3"
+  }
+}
