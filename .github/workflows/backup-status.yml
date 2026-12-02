@@ -39,9 +39,13 @@
 #
 # Never add `set -x` here: the status step holds a session credential.
 
-# OPS COPY (#7970). NOT disarmed: it only reads (backup-reader can read the pointer and manifests,
-# never a data file), so running beside the public copy until the cutover does no harm, and its first
-# green run proves this repo's trust before the public one is dropped. The tracking issue lives here.
+# OPS COPY (#7970). Dispatch-only until the cutover: the SCHEDULED run measures only when the repo
+# variable OPS_ESTATE_ARMED is `true`, because until the first #7970 apply adds this repo's subject
+# (repo:alethialabs-io@293964056/ops@1477720266:ref:refs/heads/main) to backup-reader's trust, every
+# scheduled run would fail to assume the role and open a false alarm here. A workflow_dispatch always
+# measures: it only reads (backup-reader can read the pointer and manifests, never a data file), and
+# its first green run on main is how the apply session proves this repo's trust before the public
+# copy is dropped. The tracking issue lives here.
 # The public programme ledger reads this repo's runs and artifacts through the alethia-labs-ci App
 # (Actions: read), so B7 keeps its reading after the public copy is deleted.
 
@@ -65,6 +69,8 @@ concurrency:
 jobs:
   measure:
     name: Read the newest off-box copy
+    # Unarmed, a scheduled run is skipped (no verdict, so `tracker` is skipped too); a dispatch runs.
+    if: github.event_name == 'workflow_dispatch' || vars.OPS_ESTATE_ARMED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
