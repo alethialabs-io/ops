@@ -1,10 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Only what ops runs (#7970): the E2E issuer Worker, the weekly spend report, and the four public-repo
-# packages they import, copied verbatim. scripts/gmail-inbox is NOT a member (isolated on purpose, as
+# Only what ops runs (#7970): the weekly spend report and the three public-repo packages it imports,
+# copied verbatim. (The E2E issuer stays in the public repo for now; see UPSTREAM-7970.md.) scripts/gmail-inbox is NOT a member (isolated on purpose, as
 # in the public repo).
 packages:
-  - "apps/e2e-issuer"
   - "scripts/spend-report"
   - "packages/*"
