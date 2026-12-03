@@ -183,11 +183,11 @@ jobs:
       - name: Apps built
         id: apps
         env:
-          APPS: ${{ inputs.apps_built }}
+          APPS_INPUT: ${{ inputs.apps_built }}
           PINNED: ${{ steps.inputs.outputs.console_digest != '' || steps.inputs.outputs.console_hosted_digest != '' }}
           BUILT_FROM_SHA: ${{ steps.verify.outputs.console_built_from_sha }}
         run: |
-          apps="$APPS"
+          apps="$APPS_INPUT"
           if [ "$PINNED" = true ] && [ "$BUILT_FROM_SHA" = true ]; then apps=true; fi
           echo "apps_build=$apps" >> "$GITHUB_OUTPUT"
           echo "apps built: $apps"
@@ -206,8 +206,7 @@ jobs:
     env:
       IMAGE_TAG: ${{ needs.resolve.outputs.sha }}
       APPS_BUILT: ${{ needs.resolve.outputs.apps_build }}
-      # hosted-image.sh's contract; validated by `resolve`.
-      CONSOLE_SHA: ${{ needs.resolve.outputs.sha }}
+      # hosted-image.sh's contract (its CONSOLE_SHA defaults to IMAGE_TAG); validated by `resolve`.
       CONSOLE_DIGEST: ${{ needs.resolve.outputs.console_digest }}
       HOSTED_DIGEST: ${{ needs.resolve.outputs.console_hosted_digest }}
       HOSTED_COMMIT: ${{ needs.resolve.outputs.hosted_commit }}

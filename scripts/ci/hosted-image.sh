@@ -11,7 +11,7 @@
 #   hosted-image.sh --self-test
 #
 # THE ENV CONTRACT (every value from `env:`, never interpolated into a script):
-#   CONSOLE_SHA      the public commit (40 hex). Required.
+#   CONSOLE_SHA      the public commit (40 hex). Required; defaults to IMAGE_TAG (deploy.yml's job env).
 #   CONSOLE_DIGEST   sha256:<64 hex> of ghcr.io/alethialabs-io/console:<CONSOLE_SHA>. Optional.
 #   HOSTED_DIGEST    sha256:<64 hex> of ghcr.io/alethialabs-io/console-hosted. Optional; when given,
 #                    the `app` service runs console-hosted@<digest>.
@@ -44,6 +44,7 @@
 set -euo pipefail
 
 PREFIX=ghcr.io/alethialabs-io
+CONSOLE_SHA="${CONSOLE_SHA:-${IMAGE_TAG:-}}"
 HEX40='^[0-9a-f]{40}$'
 DIGEST_RE='^sha256:[0-9a-f]{64}$'
 
