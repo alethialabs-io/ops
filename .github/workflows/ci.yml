@@ -59,6 +59,7 @@ jobs:
       # Each self-test's EXIT CODE is the verdict; the output is the report.
       - run: bash scripts/ci/box-known-hosts.sh --self-test
       - run: bash scripts/ci/web-image-tags.sh --self-test
+      - run: bash scripts/ci/hosted-image.sh --self-test
       - run: bash scripts/ci/env-digest.sh --self-test
       - run: bash scripts/ci/check-email-provider-keys.sh --self-test
       - run: python3 scripts/ci/check-deploy-required-keys.py
@@ -66,7 +67,8 @@ jobs:
       - run: bash deploy/prod/backup/backup.sh --self-test
       - run: bash deploy/prod/backup/ops/setup-box.sh --self-test
       - run: bash deploy/prod/backup/ops/generate-age-identities.sh --self-test
-      # The workflows that may touch production must stay dispatch-only (or dispatch-from-public),
+      # The workflows that may touch production must stay workflow_dispatch-only (no repository_dispatch:
+      # it would need Contents: write here, design 2026-12-03 §2),
       # and nothing in this repo may fall back to trusting a host key on first use.
       - name: Production workflows have no push, schedule or pull_request trigger
         run: |
@@ -76,11 +78,11 @@ jobs:
             # The triggers, read as the 2-space keys under a top-level `on:` MAPPING. Any other
             # spelling of `on` (inline list, scalar) yields nothing here and is refused, not passed.
             triggers="$(awk '/^on:[[:space:]]*$/{f=1;next} f&&/^[^[:space:]#]/{f=0} f&&/^  [a-z_]+:/{sub(/:.*/,"");gsub(/ /,"");print}' "$wf" | sort -u | tr '\n' ' ')"
-            other="$(printf '%s' "$triggers" | tr ' ' '\n' | sed '/^$/d' | grep -vxE 'workflow_dispatch|repository_dispatch' || true)"
+            other="$(printf '%s' "$triggers" | tr ' ' '\n' | sed '/^$/d' | grep -vxE 'workflow_dispatch' || true)"
             if [ -n "$triggers" ] && [ -z "$other" ]; then
               echo "✓ $wf: $triggers"
             else
-              echo "::error::$wf must be triggered by workflow_dispatch/repository_dispatch only (found: ${triggers:-nothing parseable})"; bad=1
+              echo "::error::$wf must be triggered by workflow_dispatch only (found: ${triggers:-nothing parseable})"; bad=1
             fi
           done
           if grep -rn 'StrictHostKeyChecking=\(accept-new\|no\)' scripts .github deploy; then

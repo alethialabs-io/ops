@@ -26,7 +26,10 @@
 #   BUNDLE_DIR    the bundle (build-bundle.sh)
 #   IMAGE_TAG     the public commit (40 hex)
 #   APPS_BUILT    "true" when the public publish job rebuilt the apps images for IMAGE_TAG
-#   GHCR_PULL_TOKEN   optional; the job's github.token, for the private admin image
+#   GHCR_PULL_TOKEN   optional; the job's github.token, for the private admin and console-hosted images
+#   BUNDLE_DIR/RELEASE  optional; the release record (hosted-image.sh `record`). It becomes
+#                     /opt/alethia-hosted/RELEASE, and a line of /opt/alethia-hosted/releases.log, only
+#                     once the roll has succeeded, so neither ever names a release that is not running.
 #   PROD_BOX_SSH_HOST_KEY   the pinned host key (repository variable)
 #
 # Never add `set -x`.
@@ -66,6 +69,9 @@ rm -rf deploy.prev
 mv .incoming/deploy deploy
 mv -f .incoming/docker-compose.yml docker-compose.yml
 mv -f .incoming/BUNDLE BUNDLE
+# The release record waits beside BUNDLE until the roll has succeeded (the end of this block).
+rm -f RELEASE.pending
+[ ! -f .incoming/RELEASE ] || mv -f .incoming/RELEASE RELEASE.pending
 mv -f .incoming/.env .env
 chmod 600 .env
 rmdir .incoming 2>/dev/null || rm -rf .incoming
@@ -75,6 +81,19 @@ echo "disk before prune:"; df -h / 2>/dev/null || true
 docker image prune -af || true
 docker builder prune -af || true
 echo "disk after prune:"; df -h / 2>/dev/null || true
+# console-hosted is a PRIVATE package, readable by this run's token only once the package grants
+# alethialabs-io/ops access. Pulled first and alone, so a refused pull says why instead of failing
+# somewhere inside `compose pull`. The image reference is not a secret; nothing else of .env is read.
+console_image="$(sed -n 's/^ALETHIA_CONSOLE_IMAGE=//p' .env | tail -n1)"
+hosted_shadow="$(sed -n 's/^ALETHIA_HOSTED_SHADOW=//p' .env | tail -n1)"
+case "$console_image" in
+  ghcr.io/alethialabs-io/console-hosted@sha256:*)
+    if ! docker pull -q "$console_image" >/dev/null; then
+      echo "::error::the box could not pull $console_image with this run's token. If the digest exists, the private console-hosted package has not granted alethialabs-io/ops read access (package settings → Manage Actions access). Nothing was restarted."
+      exit 1
+    fi
+    echo "✓ pulled $console_image (shadow: ${hosted_shadow:-unset})" ;;
+esac
 # shellcheck disable=SC2086
 docker compose $cf pull
 # If `up` fails, the culprit is almost always the one-shot `migrate` service; dump its logs.
@@ -103,6 +122,23 @@ if [ "$APPS_BUILT" = true ] && [ "$deployed_commit" != "$IMAGE_TAG" ]; then
   exit 1
 fi
 echo "✓ running console carries ALETHIA_SOURCE_COMMIT=$deployed_commit (apps rebuilt: $APPS_BUILT)"
+# A console pinned by digest: the running container IS that image, and console-hosted runs with the
+# shadow value the deploy decided (hosted-image.sh `check` refused every other combination on the
+# runner; this proves the container got it).
+if [ -n "$console_image" ]; then
+  running_id="$(docker inspect --format '{{.Image}}' "$app_id")"
+  pinned_id="$(docker image inspect --format '{{.Id}}' "$console_image")"
+  if [ "$running_id" != "$pinned_id" ]; then
+    echo "::error::the running console is image $running_id, not $console_image ($pinned_id)."
+    exit 1
+  fi
+  running_shadow="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$app_id" | sed -n 's/^ALETHIA_HOSTED_SHADOW=//p' | head -n1)"
+  if [ "$running_shadow" != "$hosted_shadow" ]; then
+    echo "::error::the running console has ALETHIA_HOSTED_SHADOW='${running_shadow}', but the deploy shipped '${hosted_shadow}'."
+    exit 1
+  fi
+  echo "✓ running console is $console_image (ALETHIA_HOSTED_SHADOW=${running_shadow:-unset})"
+fi
 # Caddy bind-mounts one file; recreate it on every release so routing changes take effect.
 # shellcheck disable=SC2086
 docker compose $cf up -d --force-recreate --no-deps caddy
@@ -113,6 +149,12 @@ docker compose $cf exec -T caddy caddy validate --config /etc/caddy/Caddyfile
 # shellcheck disable=SC2086
 docker compose $cf restart cloudflared
 docker image prune -f
+# The release is running: record it beside BUNDLE (the current one) and in the append-only history.
+if [ -f RELEASE.pending ]; then
+  mv -f RELEASE.pending RELEASE
+  { printf '%s ' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; tr '\n' ' ' < RELEASE; echo; } >> releases.log
+  echo "release record:"; cat RELEASE
+fi
 REMOTE
 
 # Which marketing build is live, for the smoke's `marketing-build-id` check. The .env that was

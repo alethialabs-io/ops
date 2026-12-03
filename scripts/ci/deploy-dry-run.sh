@@ -21,8 +21,15 @@
 #
 # Exit 0 only when the stack renders AND the digests are identical.
 #
+# A CONSOLE-HOSTED BUNDLE (optional; the workflow has already run hosted-image.sh `verify`): step 2
+# also pins the console and applies the shadow rule exactly as deploy.yml does (hosted-image.sh
+# `apply`), and prints the release record. The keys pinning ADDS (ALETHIA_CONSOLE_IMAGE,
+# ALETHIA_HOSTED_SHADOW) are not in the live .env yet; step 4 names them and compares the rest.
+#
 # THE ENV CONTRACT: OUT_DIR, BUNDLE_DIR, IMAGE_TAG (40 hex; the workflow resolves it before the
-# assemble step), PROD_BOX_SSH_HOST_KEY. Never add `set -x`.
+# assemble step), PROD_BOX_SSH_HOST_KEY; and hosted-image.sh's CONSOLE_SHA, CONSOLE_DIGEST,
+# HOSTED_DIGEST, HOSTED_COMMIT, HOSTED_CUTOVER_SIGNED_OFF, plus CONSOLE_DIGEST_VERIFIED for the record.
+# Never add `set -x`.
 set -euo pipefail
 : "${OUT_DIR?}" "${BUNDLE_DIR?}" "${IMAGE_TAG?}"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -38,6 +45,12 @@ bash "$here/build-bundle.sh" "$IMAGE_TAG" "$BUNDLE_DIR"
 # 2. web's tags, read from the box (tags only), applied on the runner.
 bash "$here/fetch-web-tags.sh"
 bash "$here/check-images.sh" "$IMAGE_TAG" "$OUT_DIR/env.deploy" || verdict=1
+# The console pin and the shadow rule, as deploy.yml applies them; the record goes to the log and the
+# run summary only.
+CONSOLE_SHA="${CONSOLE_SHA:-$IMAGE_TAG}" bash "$here/hosted-image.sh" apply "$OUT_DIR/env.deploy" || verdict=1
+CONSOLE_SHA="${CONSOLE_SHA:-$IMAGE_TAG}" CONSOLE_DIGEST="${CONSOLE_DIGEST_VERIFIED:-${CONSOLE_DIGEST:-}}" \
+	bash "$here/hosted-image.sh" record "$OUT_DIR/env.deploy" "$OUT_DIR/RELEASE" || verdict=1
+rm -f "$OUT_DIR/RELEASE"
 
 # 3. Does the stack render with this .env? Rendered in the bundle, where the box would render it.
 install -m 600 "$OUT_DIR/env.deploy" "$BUNDLE_DIR/.env"
@@ -55,6 +68,17 @@ rm -f "$BUNDLE_DIR/.env"
 # 4. The digests. The live one is computed on the box; only digests travel.
 box "bash -s -- digest /opt/alethia/.env" < "$here/env-digest.sh" > "$OUT_DIR/live.digest"
 bash "$here/env-digest.sh" digest "$OUT_DIR/env.deploy" > "$OUT_DIR/assembled.digest"
+# Keys pinning ADDS that the live .env does not hold yet are named and left out; once production
+# runs a pinned console they are in both files and compared like every other key.
+new_keys=""
+for k in ALETHIA_CONSOLE_IMAGE ALETHIA_HOSTED_SHADOW; do
+	if grep -q "^$k " "$OUT_DIR/assembled.digest" && ! grep -q "^$k " "$OUT_DIR/live.digest"; then
+		new_keys="$new_keys $k"
+		grep -v "^$k " "$OUT_DIR/assembled.digest" > "$OUT_DIR/assembled.digest.tmp" || true
+		mv -f "$OUT_DIR/assembled.digest.tmp" "$OUT_DIR/assembled.digest"
+	fi
+done
+[ -z "$new_keys" ] || echo "added by pinning the console, not in the live .env yet (not compared):$new_keys"
 echo "comparing the assembled .env (first) with the live /opt/alethia/.env (second), by key name:"
 if bash "$here/env-digest.sh" compare "$OUT_DIR/assembled.digest" "$OUT_DIR/live.digest"; then
 	echo "✓ the .env an ops deploy would ship is the one production runs"

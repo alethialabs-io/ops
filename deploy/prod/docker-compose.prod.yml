@@ -11,8 +11,16 @@ name: alethia
 services:
   # Prebuilt images from CI (deploy-hetzner.yml). ALETHIA_IMAGE_TAG is the
   # commit SHA the pipeline pushed; defaults to latest.
+  # The console. By default the public image at ALETHIA_IMAGE_TAG, as before. A deploy that pins it by
+  # digest writes ALETHIA_CONSOLE_IMAGE into .env (scripts/ci/hosted-image.sh `apply`, the only writer):
+  #   ghcr.io/alethialabs-io/console@sha256:…          the public console, by digest
+  #   ghcr.io/alethialabs-io/console-hosted@sha256:…   the private overlay (design 2026-12-03 §3.1)
+  # console-hosted runs ONLY with ALETHIA_HOSTED_SHADOW from the same .env (env_file in the base file):
+  # 1 until the cutover is signed off (repository variable HOSTED_CUTOVER_SIGNED_OFF=true), and the
+  # deploy refuses any other combination (hosted-image.sh `check`, and again on the box after `up`).
+  # `migrate` below stays the PUBLIC console-migrate at ALETHIA_IMAGE_TAG either way.
   app:
-    image: "ghcr.io/alethialabs-io/console:${ALETHIA_IMAGE_TAG:-latest}"
+    image: "${ALETHIA_CONSOLE_IMAGE:-ghcr.io/alethialabs-io/console:${ALETHIA_IMAGE_TAG:-latest}}"
     pull_policy: always
   docs:
     image: "ghcr.io/alethialabs-io/docs:${ALETHIA_IMAGE_TAG:-latest}"

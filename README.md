@@ -13,18 +13,37 @@ publishes every image; this repo pulls them by commit and rolls them out.
 ## How a release reaches production (after the cutover)
 
 1. A promotion merges into public `main`.
-2. Public `publish-images` builds or retags every `ghcr.io/alethialabs-io/<img>:<sha>`, then sends
-   `repository_dispatch` type `deploy` with `{sha, apps}` to this repo (public proposal #2).
+2. Public `deploy-console.yml` builds or retags every `ghcr.io/alethialabs-io/<img>:<sha>` and
+   dispatches `alethialabs-io/hosted`, which builds `console-hosted` FROM `console@<digest>` and
+   dispatches **`deploy.yml`** here with `console_sha`, `console_digest`, `console_hosted_digest`
+   and `hosted_commit` (`workflow_dispatch`, App "Alethia Deploy Trigger", Actions: write on this
+   repo only; design 2026-12-03 §3.1).
 3. [`deploy.yml`](.github/workflows/deploy.yml) here:
-   - **`resolve`**: refuses unless `OPS_DEPLOY_ARMED` is `true`, validates the payload, checks the
-     sha is on public `main`, and checks every image exists at that sha. No secrets.
+   - **`resolve`**: refuses unless `OPS_DEPLOY_ARMED` is `true`, validates the inputs, checks the
+     sha is on public `main`, checks every image exists at that sha, and verifies the digests
+     (`scripts/ci/hosted-image.sh verify`: `console:<sha>` resolves to `console_digest`;
+     `console-hosted@<digest>` is readable, labelled for `console_sha`/`hosted_commit`, and built
+     FROM that console). No secrets.
    - **`deploy`** (`environment: production`): OIDC into the read-only vault role, assembles
-     `.env` on the runner, applies web's image tags, ships the bundle to `/opt/alethia-hosted` over
-     ssh with a **pinned** host key, and rolls: pull, up, provenance, Caddy, cloudflared, served-URL
-     poll.
+     `.env` on the runner, applies web's image tags, pins the console by digest, applies the
+     **shadow rule**, ships the bundle to `/opt/alethia-hosted` over ssh with a **pinned** host key,
+     and rolls: pull, up, provenance (and the running console's image and shadow value), Caddy,
+     cloudflared, served-URL poll.
    - **`smoke`**: the 13-check post-deploy smoke, from a checkout of the public repo at the sha.
    - **`report-failure`**: opens or updates an issue here.
-4. Rollback: dispatch `deploy.yml` by hand with an earlier `sha`. Migrations are forward-only.
+4. Rollback: dispatch `deploy.yml` by hand with an earlier `console_sha` (and its digests, if it ran
+   console-hosted). Migrations are forward-only.
+
+### console-hosted runs in shadow mode until the cutover is signed off
+
+With `console_hosted_digest`, `app` runs `ghcr.io/alethialabs-io/console-hosted@<digest>`;
+`migrate` stays the public `console-migrate:<console_sha>`. By founder ruling (2026-12-03) it runs
+with `ALETHIA_HOSTED_SHADOW=1` (the private package computes every фактура beside the built-in issuer
+and writes nothing) unless the repository variable `HOSTED_CUTOVER_SIGNED_OFF` is exactly `true`,
+which turns the package on (`=0`). Every other combination refuses the deploy. The rule and its
+reason are in [`scripts/ci/hosted-image.sh`](scripts/ci/hosted-image.sh). The package is private:
+it must grant this repo read access (package settings, Manage Actions access) before any run here
+can verify or pull it.
 
 ### What is on the box
 
@@ -37,6 +56,7 @@ publishes every image; this repo pulls them by commit and rolls them out.
 | `deploy/prod/backup/**` | this repo (systemd units run `backup.sh` from here after P6) |
 | `.env` | the vault, assembled on the runner (0600) |
 | `BUNDLE` | which public sha and which ops sha were shipped |
+| `RELEASE`, `releases.log` | the release record (console sha and digest, hosted commit and digest, shadow), written once the roll succeeded; the log appends one line per release |
 
 The compose project is `name: alethia`, so the volumes stay `alethia_*` whichever directory runs
 `up`. `/opt/alethia` (the old public clone) stays on disk until 30 days after cutover step 8 (P10).
@@ -46,7 +66,7 @@ The compose project is `name: alethia`, so the volumes stay `alethia_*` whicheve
 | Workflow | Trigger | Reaches the box? |
 |---|---|---|
 | [`ci.yml`](.github/workflows/ci.yml) | PRs and pushes to `main` | No. shellcheck, actionlint, every script self-test, and a compose render at the pinned public sha. `CI required` is the one required check. |
-| [`deploy.yml`](.github/workflows/deploy.yml) | `repository_dispatch: deploy`, `workflow_dispatch` | Yes, but **only when `OPS_DEPLOY_ARMED=true`**. Unset today. |
+| [`deploy.yml`](.github/workflows/deploy.yml) | `workflow_dispatch` only (alethialabs-io/hosted's deploy job, or a person) | Yes, but **only when `OPS_DEPLOY_ARMED=true`**. Unset today. |
 | [`deploy-dry-run.yml`](.github/workflows/deploy-dry-run.yml) | `workflow_dispatch` only | Reads only: three web image-tag files and per-key digests of the live `.env`. Writes nothing. |
 | [`backup-box-setup.yml`](.github/workflows/backup-box-setup.yml) | `workflow_dispatch` only | Yes (`mode=apply` installs the backup units). Works only after P4 has put the bundle on the box. |
 
@@ -59,8 +79,10 @@ anything in the repo falls back to accepting a host key on first use.
 changing anything. It assembles `.env` from the vault (no value printed), builds the bundle, checks
 the images, runs `docker compose … config -q`, and compares the assembled `.env` with the live
 `/opt/alethia/.env` **by per-key sha256 digest computed on the box**. It prints only key names. Green
-means the stack renders and every key and value matches. `sha` defaults to the newest successful
-public Deploy Console run's commit.
+means the stack renders and every key and value matches. `console_sha` defaults to the newest successful
+public Deploy Console run's commit. Given deploy.yml's optional digest inputs, it also verifies them,
+applies the console pin and the shadow rule to the assembled `.env`, renders that, and prints the
+release record; the keys the pin adds are named and left out of the comparison.
 
 ## The company estate (#7970)
 
