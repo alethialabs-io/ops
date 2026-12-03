@@ -40,19 +40,18 @@ New here: `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` (resolved for 
 with the public repo's overrides; `next` is a root dev dependency so `next-runtime-env`'s peer
 resolves to the public repo's 16.4.6), `.gitignore`, `.github/actionlint.yaml`.
 
-## Not moved yet: these stay in the public repo, which is authoritative for them
+## Not moved: these stay in the public repo, which is authoritative for them
 
 The first copy (commits up to `e574c57` on this PR's branch) also carried these. They were taken out
-again on 2026-12-02, so that no stack exists in two repos while only one of them is real. Each is
-still read by something that runs from the public repo, and moving it means changing that reader
-first. That is follow-up work on #7970.
+again on 2026-12-02, so that no stack exists in two repos while only one of them is real. The
+maintainer ruled on each on 2026-12-03 (alethialabs-io/alethialabs#7970):
 
-| Path (public repo) | What still reads it there |
+| Path (public repo) | Ruling |
 |---|---|
-| `infra/github/**` | `scripts/ci/check-required-checks.mjs`, a required CI guard, parses `infra/github/variables.tf` and `main.tf` against `ci.yml`, `.mergify.yml` and `release-gate.yml`. `workflow-health.yml` and `merge-signal-health.sh` also read it. |
-| `infra/sandbox/**` + `infra-sandbox.yml` | `pnpm env:box` / `env:reap` (`scripts/env.sh`, `TF_DIR=$MAIN_CHECKOUT/infra/sandbox`), the `.claude` hooks, and `packages/core/compat/go_toolchain_test.go`. The box builds the public repo. The first copy's `infra-sandbox.yml` had to fetch the public `go.work` (commit `ecc349d`). |
-| `infra/email-ses/**` + `infra-email-ses.yml` | The public self-host docs promise it (`apps/docs/content/docs/self-host/email.mdx`: "The OpenTofu stack in `infra/email-ses/` creates all of the SES pieces on this page"; `.env.example`), and `infra/README.md` calls it the self-host reference. Only its `bootstrap/` is company infrastructure: it owns the platform account's GitHub OIDC provider and the shared state bucket. Splitting the two is a maintainer decision. |
-| `infra/e2e-issuer/**`, `apps/e2e-issuer/**`, `infra-e2e-issuer.yml`, `deploy-e2e-issuer.yml`, `packages/workload-identity` | The required `check-e2e-issuer-health.mjs --static` in public CI compares `apps/e2e-issuer/wrangler.jsonc` and `infra/e2e-issuer`'s hostname with the e2e stacks' tfvars. The e2e runs that use the issuer are the product's, and they stay public. |
+| `infra/github/**` | **Stays public.** It governs the public repo, GitHub's API exposes its rulesets anyway, and the required `scripts/ci/check-required-checks.mjs` parses it. |
+| `infra/e2e-issuer/**`, `apps/e2e-issuer/**`, `infra-e2e-issuer.yml`, `deploy-e2e-issuer.yml`, `packages/workload-identity` | **Stays public.** Product test infrastructure, like `infra/aws-e2e`; the required `check-e2e-issuer-health.mjs --static` reads it. |
+| `infra/email-ses/**` + `infra-email-ses.yml` | **Split.** `infra/email-ses/bootstrap/` moved here (same path, same state; `infra-email-ses-bootstrap.yml` validates it). The self-host SES reference stack and its `RETIRE.md` stay public. |
+| `infra/sandbox/**` + `infra-sandbox.yml` | **Moves to the harness repo** with `scripts/box` and the `env:*` scripts (alethialabs-io/alethialabs#8567). |
 
 ## Not copied
 
