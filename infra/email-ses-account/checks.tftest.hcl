@@ -65,6 +65,30 @@ override_resource {
   }
 }
 
+override_resource {
+  target = aws_sns_topic.inbound
+  values = {
+    arn = "arn:aws:sns:eu-central-1:604925221417:alethia-support-inbound"
+  }
+}
+
+override_resource {
+  target = aws_kms_key.inbound
+  values = {
+    id     = "11111111-1111-1111-1111-111111111111"
+    key_id = "11111111-1111-1111-1111-111111111111"
+    arn    = "arn:aws:kms:eu-central-1:604925221417:key/11111111-1111-1111-1111-111111111111"
+  }
+}
+
+override_resource {
+  target = aws_s3_bucket.inbound
+  values = {
+    id  = "alethia-support-inbound-604925221417"
+    arn = "arn:aws:s3:::alethia-support-inbound-604925221417"
+  }
+}
+
 variables {
   # The one input that is never committed. [] is the explicit opt-out.
   ses_alarm_emails = []
@@ -233,6 +257,77 @@ run "alarm_emails_each_get_a_subscription" {
   }
 }
 
+run "inbound_support_mail_plans_additions_only" {
+  command = plan
+
+  assert {
+    condition     = aws_ses_receipt_rule.support.recipients == toset(["support@inbound.alethialabs.io"]) && aws_ses_receipt_rule.support.enabled && aws_ses_receipt_rule.support.scan_enabled && aws_ses_receipt_rule.support.tls_policy == "Require"
+    error_message = "the receipt rule must accept exactly support@inbound.alethialabs.io, enabled, scanned, TLS required."
+  }
+  assert {
+    condition     = length(aws_ses_receipt_rule.support.bounce_action) == 0 && length(aws_ses_receipt_rule.support.sns_action) == 0 && length(aws_ses_receipt_rule.support.lambda_action) == 0 && length(aws_ses_receipt_rule.support.s3_action) == 1
+    error_message = "the rule must store to S3 (with its topic) and do nothing else: no bounce, which would SEND mail."
+  }
+  assert {
+    condition     = one(aws_ses_receipt_rule.support.s3_action).bucket_name == "alethia-support-inbound-604925221417" && one(aws_ses_receipt_rule.support.s3_action).object_key_prefix == "support/" && one(aws_ses_receipt_rule.support.s3_action).topic_arn == "arn:aws:sns:eu-central-1:604925221417:alethia-support-inbound" && coalesce(one(aws_ses_receipt_rule.support.s3_action).kms_key_arn, "none") == "none"
+    error_message = "the S3 action must write under support/ in the inbound bucket, notify the inbound topic, and not use SES client-side encryption."
+  }
+  assert {
+    condition     = aws_sns_topic.inbound.kms_master_key_id == "11111111-1111-1111-1111-111111111111" && aws_sns_topic.inbound.signature_version == 2
+    error_message = "the inbound topic must use its own key and SHA256 signatures."
+  }
+  assert {
+    condition     = length(aws_sns_topic_subscription.inbound_https) == 0
+    error_message = "the committed posture has no console route yet (MAIL-L4), so no HTTPS subscription."
+  }
+  assert {
+    condition     = strcontains(data.aws_iam_policy_document.inbound_bucket.json, "receipt-rule-set/alethia-inbound:receipt-rule/support-to-s3") && strcontains(data.aws_iam_policy_document.inbound_topic.json, "receipt-rule-set/alethia-inbound:receipt-rule/support-to-s3")
+    error_message = "the bucket and topic grants must be pinned to the one receipt rule."
+  }
+  assert {
+    condition     = !strcontains(data.aws_iam_policy_document.inbound_reader.json, "270587882865") && !strcontains(data.aws_iam_policy_document.inbound_bucket.json, "270587882865")
+    error_message = "nothing the inbound path grants may name the Alethia platform account."
+  }
+  assert {
+    condition     = output.support_inbound.mx.name == "inbound.alethialabs.io" && output.support_inbound.mx.content == "inbound-smtp.eu-central-1.amazonaws.com" && output.support_inbound.mx.priority == 10
+    error_message = "the record to publish is MX inbound.alethialabs.io → inbound-smtp.eu-central-1.amazonaws.com, never the apex."
+  }
+  assert {
+    condition     = one(one(aws_s3_bucket_lifecycle_configuration.inbound.rule).expiration).days == 30
+    error_message = "the raw MIME must expire after the committed retention."
+  }
+}
+
+run "inbound_webhook_set_plans_one_https_subscription" {
+  command = plan
+  variables {
+    support_inbound_webhook_url = "https://alethialabs.io/api/webhooks/support-inbound"
+  }
+
+  assert {
+    condition     = length(aws_sns_topic_subscription.inbound_https) == 1 && aws_sns_topic_subscription.inbound_https[0].protocol == "https"
+    error_message = "a set inbound webhook must plan one HTTPS subscription."
+  }
+}
+
+run "an_apex_inbound_host_is_refused" {
+  command = plan
+  variables {
+    support_inbound_subdomain = ""
+  }
+
+  expect_failures = [var.support_inbound_subdomain]
+}
+
+run "a_wrong_inbound_route_is_refused" {
+  command = plan
+  variables {
+    support_inbound_webhook_url = "https://alethialabs.io/api/webhooks/ses"
+  }
+
+  expect_failures = [var.support_inbound_webhook_url]
+}
+
 # ── Refusals ─────────────────────────────────────────────────────────────────────────────────────
 
 run "the_platform_account_as_the_email_account_is_refused" {
@@ -241,12 +336,14 @@ run "the_platform_account_as_the_email_account_is_refused" {
     email_account_id = "270587882865"
   }
 
-  # The precondition is the refusal. The two checks fire as well, because the caller identity (still
-  # the email account) and the built topic ARN (now in the platform account) both disagree with it.
+  # The preconditions are the refusal. The three checks fire as well, because the caller identity
+  # (still the email account) and the built topic ARNs (now in the platform account) disagree with it.
   expect_failures = [
     aws_iam_user.sender,
+    aws_iam_user.inbound_reader,
     check.email_account_is_the_dedicated_one,
     check.events_topic_is_the_one_the_console_accepts,
+    check.inbound_topic_is_the_one_the_console_accepts,
   ]
 }
 

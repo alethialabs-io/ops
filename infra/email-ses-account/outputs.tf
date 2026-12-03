@@ -46,3 +46,27 @@ output "app_env" {
     ALETHIA_SES_EVENTS_TOPIC_ARNS   = aws_sns_topic.events.arn
   }
 }
+
+output "support_inbound" {
+  description = "Inbound support mail (inbound.tf): the DNS record to publish for the receiving host, the address Google Workspace forwards to, and the non-secret values the console reads. The reader's access key is minted outside tofu."
+  value = {
+    recipient = local.inbound_recipient
+    mx = {
+      name     = local.inbound_domain
+      type     = "MX"
+      content  = "inbound-smtp.${var.email_region}.amazonaws.com"
+      priority = 10
+    }
+    bucket           = aws_s3_bucket.inbound.id
+    object_prefix    = local.inbound_prefix
+    topic_arn        = aws_sns_topic.inbound.arn
+    rule_set         = aws_ses_receipt_rule_set.inbound.rule_set_name
+    reader_user_name = aws_iam_user.inbound_reader.name
+    app_env = {
+      ALETHIA_SUPPORT_INBOUND_TOPIC_ARNS = aws_sns_topic.inbound.arn
+      ALETHIA_SUPPORT_INBOUND_BUCKET     = aws_s3_bucket.inbound.id
+      ALETHIA_SUPPORT_INBOUND_PREFIX     = local.inbound_prefix
+      ALETHIA_SUPPORT_INBOUND_REGION     = var.email_region
+    }
+  }
+}

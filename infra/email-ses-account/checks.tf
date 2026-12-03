@@ -72,3 +72,26 @@ check "topics_are_encrypted_with_the_stack_key" {
     error_message = "both SNS topics must be encrypted with this stack's KMS key (its policy is what lets SES and CloudWatch publish to them)."
   }
 }
+
+# ── Inbound support mail ─────────────────────────────────────────────────────────────────────────
+check "inbound_topic_is_the_one_the_console_accepts" {
+  assert {
+    # The console's inbound route accepts only exact ARNs (ALETHIA_SUPPORT_INBOUND_TOPIC_ARNS), and
+    # the topic policy names the BUILT ARN. Same reasoning as the events check above.
+    condition     = aws_sns_topic.inbound.arn == local.inbound_topic_arn
+    error_message = "the inbound topic is ${aws_sns_topic.inbound.arn}, but the console contract expects ${local.inbound_topic_arn}."
+  }
+}
+
+check "inbound_reader_can_only_read_the_support_prefix" {
+  assert {
+    condition = alltrue([
+      length(jsondecode(data.aws_iam_policy_document.inbound_reader.json).Statement) == 3,
+      alltrue([for st in jsondecode(data.aws_iam_policy_document.inbound_reader.json).Statement : st.Effect == "Allow"]),
+      !strcontains(data.aws_iam_policy_document.inbound_reader.json, "\"*\""),
+      !strcontains(data.aws_iam_policy_document.inbound_reader.json, "ses:"),
+      !strcontains(data.aws_iam_policy_document.inbound_reader.json, "PutObject"),
+    ])
+    error_message = "the inbound reader must hold exactly GetObject on the prefix, ListBucket under it, and kms:Decrypt via S3. No SES action, no write, no wildcard resource."
+  }
+}
