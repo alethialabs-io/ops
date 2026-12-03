@@ -56,6 +56,31 @@ variable "web_deploy_environment" {
   default     = "production"
 }
 
+variable "ops_repo" {
+  description = "The private repo that takes over the hosted production deploy and its box IaC (#7971, public #8068), in the exact form its OIDC `sub` claim uses (`gh api repos/alethialabs-io/ops/actions/oidc/customization/sub`). Its `ops_environment` subject is trusted by alethia-deploy-reader (the prod secret, READ) and alethia-cp-deployer (tofu state for infra/cp-hetzner), and by no other role."
+  type        = string
+  # ops was created after GitHub's immutable-subject change: use_immutable_subject is true and the
+  # sub_claim_prefix is repo:alethialabs-io@293964056/ops@1477720266, so the name-only form
+  # (repo:alethialabs-io/ops:...) would never match. Same reasoning as web_deploy_repo above.
+  default = "alethialabs-io@293964056/ops@1477720266"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?$", var.ops_repo))
+    error_message = "ops_repo must be owner/repo or owner@id/repo@id (no wildcard, no ':')."
+  }
+}
+
+variable "ops_environment" {
+  description = "GitHub Actions environment the ops repo's production jobs select (deploy.yml, deploy-dry-run.yml). It MUST stay restricted to ops `main` by a deployment-branch policy, so the sub cannot be minted from a PR or another branch (it is, 2026-12-03: one branch policy, `main`)."
+  type        = string
+  default     = "production"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+$", var.ops_environment))
+    error_message = "ops_environment must be a plain environment name (no '*', ':' or spaces) - it is interpolated into an exact OIDC subject."
+  }
+}
+
 variable "cli_release_environment" {
   description = "GitHub Actions environment selected by the CLI release job so its TAG-triggered run can present a trustable OIDC sub. Adds an exact `repo:<repo>:environment:<this>` sub to alethia-deploy-reader ONLY (never to the state/ECR/ECS roles). The environment must be restricted to the `cli-v*` TAG pattern - see infra/github/environments.tf."
   type        = string

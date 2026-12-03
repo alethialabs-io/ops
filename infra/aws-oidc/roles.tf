@@ -8,8 +8,36 @@
 resource "aws_iam_role" "cp_deployer" {
   name               = "alethia-cp-deployer"
   description        = "Least-priv OIDC role for infra/cp-hetzner + infra/status - S3 state only."
-  assume_role_policy = data.aws_iam_policy_document.deployer_trust.json
+  assume_role_policy = data.aws_iam_policy_document.cp_deployer_trust.json
   tags               = local.tags
+}
+
+# Everything `deployer_trust` admits (the public repo's apply branch and production environment,
+# the admin escape hatch), PLUS the ops repo's production environment (local.ops_deploy_sub) as a
+# second exact StringEquals statement. Its own document, so the ops subject reaches this role and
+# alethia-deploy-reader only, never alethia-runner-release-deployer, which shares `deployer_trust`.
+data "aws_iam_policy_document" "cp_deployer_trust" {
+  source_policy_documents = [data.aws_iam_policy_document.deployer_trust.json]
+
+  statement {
+    sid     = "GithubOIDCOpsInfra"
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [local.oidc_provider_arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = [local.ops_deploy_sub]
+    }
+  }
 }
 
 data "aws_iam_policy_document" "cp_deployer" {
@@ -169,6 +197,28 @@ data "aws_iam_policy_document" "deploy_reader_trust" {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values   = [local.web_deploy_sub]
+    }
+  }
+
+  # The hosted production deploy from alethialabs-io/ops (see local.ops_deploy_sub): one more
+  # exact sub, same shape. The public repo's subjects above stay until ops is armed.
+  statement {
+    sid     = "GithubOIDCOpsDeploy"
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [local.oidc_provider_arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = [local.ops_deploy_sub]
     }
   }
 }
