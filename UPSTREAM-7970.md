@@ -50,7 +50,7 @@ maintainer ruled on each on 2026-12-03 (alethialabs-io/alethialabs#7970):
 |---|---|
 | `infra/github/**` | **Stays public.** It governs the public repo, GitHub's API exposes its rulesets anyway, and the required `scripts/ci/check-required-checks.mjs` parses it. |
 | `infra/e2e-issuer/**`, `apps/e2e-issuer/**`, `infra-e2e-issuer.yml`, `deploy-e2e-issuer.yml`, `packages/workload-identity` | **Stays public.** Product test infrastructure, like `infra/aws-e2e`; the required `check-e2e-issuer-health.mjs --static` reads it. |
-| `infra/email-ses/**` + `infra-email-ses.yml` | **Split.** `infra/email-ses/bootstrap/` moved here (same path, same state; `infra-email-ses-bootstrap.yml` validates it). The self-host SES reference stack and its `RETIRE.md` stay public. |
+| `infra/email-ses/**` + `infra-email-ses.yml` | **Split.** `infra/email-ses/bootstrap/` moved here (same path, same state; `infra-email-ses-bootstrap.yml` validates it). `infra/email-ses/RETIRE.md` (the runbook retiring the hosted resources) followed it here (ruling 2026-12-03). The self-host SES reference stack stays public; the runbook's steps 0–2 and 4 still run from a public checkout. |
 | `infra/sandbox/**` + `infra-sandbox.yml` | **Moves to the harness repo** with `scripts/box` and the `env:*` scripts (alethialabs-io/alethialabs#8567). |
 
 ## Not copied
