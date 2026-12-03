@@ -430,8 +430,11 @@ export function wiringProblems(text) {
 	if (!jobLines(text, "deploy").includes("      APPS_BUILT: ${{ needs.resolve.outputs.apps_build }}")) {
 		problems.push("`deploy`'s env no longer has `APPS_BUILT: ${{ needs.resolve.outputs.apps_build }}` — the alert's \"IS running this commit\" reads that same output");
 	}
-	if (!jobLines(text, "resolve").includes("      console_equivalence: ${{ steps.payload.outputs.console_equivalence }}")) {
-		problems.push("`resolve` no longer exports `console_equivalence` from step `payload` — the alert's retag wording reads it");
+	// Since deploy.yml became workflow_dispatch-only (design 2026-12-03 §3.1) nothing sends a retag
+	// verdict, so `resolve` exports it EMPTY, which the alert reads as "unknown" rather than as a claim.
+	// It must still be exported: CONSOLE_EQUIVALENCE above reads it.
+	if (!jobLines(text, "resolve").some((l) => /^      console_equivalence: /.test(l))) {
+		problems.push("`resolve` no longer exports `console_equivalence` — the alert's retag wording reads it");
 	}
 	// composeReport finds the smoke's assertions by this job-name prefix.
 	if (!/^  smoke:\n    name: Post-deploy smoke/m.test(text)) {
@@ -582,7 +585,7 @@ function selfTest() {
 	ok("control: dropping `smoke` from needs is caught", wiringProblems(live.replace(/resolve, deploy, smoke\]/, "resolve, deploy]")).some((p) => /directly need `smoke`/.test(p)));
 	ok("control: dropping CONSOLE_EQUIVALENCE is caught", wiringProblems(live.replace("CONSOLE_EQUIVALENCE: ${{ needs.resolve.outputs.console_equivalence }}", "")).some((p) => /CONSOLE_EQUIVALENCE/.test(p)));
 	ok("control: pointing deploy's APPS_BUILT at another output is caught", wiringProblems(live.replace("      APPS_BUILT: ${{ needs.resolve.outputs.apps_build }}", "      APPS_BUILT: ${{ needs.resolve.outputs.apps }}")).some((p) => /APPS_BUILT/.test(p)));
-	ok("control: dropping resolve's console_equivalence output is caught", wiringProblems(live.replace("      console_equivalence: ${{ steps.payload.outputs.console_equivalence }}", "")).some((p) => /console_equivalence/.test(p)));
+	ok("control: dropping resolve's console_equivalence output is caught", wiringProblems(live.replace(/^      console_equivalence: .*$/m, "")).some((p) => /console_equivalence/.test(p)));
 	ok("control: dropping APPS_BUILD is caught", wiringProblems(live.replace("APPS_BUILD: ${{ needs.resolve.outputs.apps_build }}", "")).some((p) => /APPS_BUILD/.test(p)));
 	ok("control: reporting ops' own github.sha instead of the public sha is caught", wiringProblems(live.replace("SHA: ${{ needs.resolve.outputs.sha }}", "SHA: ${{ github.sha }}")).some((p) => /SHA: /.test(p)));
 	ok("control: dropping DEPLOY_RESULT is caught", wiringProblems(live.replace("DEPLOY_RESULT: ${{ needs.deploy.result }}", "")).some((p) => /DEPLOY_RESULT/.test(p)));

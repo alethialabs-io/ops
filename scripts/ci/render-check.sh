@@ -26,6 +26,9 @@ files=(docker-compose.yml deploy/prod/docker-compose.prod.yml deploy/prod/docker
 # deploy refuses anything else for them; ports a number, because compose validates them.
 grep -ohE '\$\{[A-Z_][A-Z0-9_]*' "${files[@]}" | cut -c3- | LC_ALL=C sort -u | while read -r v; do
 	case "$v" in
+		# Left unset, so the render exercises the default the deploy uses when nothing pins the console
+		# (the public console at ALETHIA_IMAGE_TAG). A pinned digest is hosted-image.sh's to check.
+		ALETHIA_CONSOLE_IMAGE) ;;
 		*IMAGE_TAG) echo "$v=$sha" ;;
 		*_PORT) echo "$v=1" ;;
 		*) echo "$v=placeholder" ;;
