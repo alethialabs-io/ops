@@ -19,7 +19,7 @@ Until cutover step 8 deletes them there, the public copies still run production;
 | `scripts/ci/check-email-provider-keys.sh` | same path | Verbatim. |
 | `scripts/ci/deploy-roll.sh` | the REMOTE block of `deploy-console-assemble-env.sh` | Bundle over a tar stream into `/opt/alethia-hosted` instead of `git checkout`; web's image tags applied on the runner; pinned host key. Prune, GHCR login, pull/up, migrate-log dump, provenance, Caddy, cloudflared and the served-URL poll kept. |
 | `scripts/deploy-failure-report.mjs` | same path | Wiring reads ops' `resolve` job instead of `changes`/`retag-unchanged`; SHA is the public sha; titles name the ops deploy. |
-| `.github/workflows/deploy.yml` | jobs `deploy`, `smoke`, `report-failure` of `.github/workflows/deploy-console.yml` | Receives `{sha, apps}` by `repository_dispatch`; builds nothing; gated on `OPS_DEPLOY_ARMED`. |
+| `.github/workflows/deploy.yml` | jobs `deploy`, `smoke`, `report-failure` of `.github/workflows/deploy-console.yml` | Dispatched (`workflow_dispatch` only) with `console_sha` and optional console / console-hosted digests; deploys the console by digest and console-hosted in shadow mode (`scripts/ci/hosted-image.sh`); builds nothing; gated on `OPS_DEPLOY_ARMED`. |
 | `.github/workflows/backup-box-setup.yml` | same path | `BOX_DIR=/opt/alethia-hosted/deploy/prod/backup`; host key must be pinned; in-flight check covers both deploys. |
 
 New here (no public counterpart): `scripts/ci/{box-known-hosts,lib-box,fetch-web-tags,web-image-tags,env-digest,build-bundle,check-images,deploy-dry-run,render-check}.sh`,

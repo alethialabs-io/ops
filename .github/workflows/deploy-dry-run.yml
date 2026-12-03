@@ -18,16 +18,40 @@
 # It needs, before it can run at all: the ops OIDC subject on alethia-deploy-reader (public #8068,
 # blocked by #6940), the repository variables DEPLOY_READER_ROLE_ARN and PROD_BOX_SSH_HOST_KEY.
 #
-# `sha` defaults to the head of the newest SUCCESSFUL public Deploy Console run, which is what
+# `console_sha` defaults to the head of the newest SUCCESSFUL public Deploy Console run, which is what
 # production runs. A mismatch on ALETHIA_IMAGE_TAG alone means the sha is not the live one.
+#
+# A CONSOLE-HOSTED BUNDLE. With the same optional inputs deploy.yml takes (console_digest,
+# console_hosted_digest, hosted_commit), it also runs deploy.yml's checks on them: the digests are
+# verified in the registry (scripts/ci/hosted-image.sh `verify`, reads only), the console is pinned in
+# the assembled .env and the SHADOW RULE applied (`apply`: ALETHIA_HOSTED_SHADOW=1 unless
+# HOSTED_CUTOVER_SIGNED_OFF is exactly `true`), the stack renders with it, and the release record is
+# printed to the log and the run summary. The two keys that pinning ADDS to .env are reported by name
+# and left out of the digest comparison; every other key must still be identical. Still nothing is
+# written anywhere: the record goes to the summary, not to the box.
 
 name: Deploy dry run
 
 on:
   workflow_dispatch:
     inputs:
-      sha:
+      console_sha:
         description: "PUBLIC commit to dry-run (40 hex). Empty: the newest successful public Deploy Console run's commit."
+        required: false
+        type: string
+        default: ""
+      console_digest:
+        description: "Optional, as deploy.yml: sha256:<64 hex> of console:<console_sha>."
+        required: false
+        type: string
+        default: ""
+      console_hosted_digest:
+        description: "Optional, as deploy.yml: sha256:<64 hex> of console-hosted built FROM that console."
+        required: false
+        type: string
+        default: ""
+      hosted_commit:
+        description: "Optional, as deploy.yml: the alethialabs-io/hosted commit (40 hex) that built it."
         required: false
         type: string
         default: ""
@@ -50,6 +74,7 @@ jobs:
       contents: read
       id-token: write # the read-only vault role via GitHub OIDC
       actions: read # reads the public Deploy Console's newest successful run
+      packages: read # reads the PRIVATE console-hosted package's manifest and labels
     env:
       ASM_SECRET_ID: alethia/prod/env
       ASM_REGION: eu-central-1
@@ -72,7 +97,7 @@ jobs:
         id: sha
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_SHA: ${{ inputs.console_sha }}
         run: |
           set -euo pipefail
           sha="$INPUT_SHA"
@@ -82,6 +107,17 @@ jobs:
           fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve a 40-hex public sha"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # deploy.yml's checks on the dispatched digests; registry reads only.
+      - name: The console and console-hosted digests
+        id: verify
+        env:
+          CONSOLE_SHA: ${{ steps.sha.outputs.sha }}
+          CONSOLE_DIGEST: ${{ inputs.console_digest }}
+          HOSTED_DIGEST: ${{ inputs.console_hosted_digest }}
+          HOSTED_COMMIT: ${{ inputs.hosted_commit }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/hosted-image.sh verify
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
@@ -100,6 +136,12 @@ jobs:
       - name: Dry run (compose config, digest comparison; reads only)
         env:
           IMAGE_TAG: ${{ steps.sha.outputs.sha }}
+          CONSOLE_SHA: ${{ steps.sha.outputs.sha }}
+          CONSOLE_DIGEST: ${{ inputs.console_digest }}
+          CONSOLE_DIGEST_VERIFIED: ${{ steps.verify.outputs.console_digest }}
+          HOSTED_DIGEST: ${{ inputs.console_hosted_digest }}
+          HOSTED_COMMIT: ${{ steps.verify.outputs.hosted_commit }}
+          HOSTED_CUTOVER_SIGNED_OFF: ${{ vars.HOSTED_CUTOVER_SIGNED_OFF }}
         run: bash scripts/ci/deploy-dry-run.sh
 
       - name: Delete the .env, the digests, the SSH key and the bundle
