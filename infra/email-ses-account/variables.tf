@@ -128,3 +128,41 @@ variable "complaint_rate_threshold" {
     error_message = "complaint_rate_threshold must be above 0 and below 0.005, where AWS may already have paused sending."
   }
 }
+
+# ── Inbound support mail (inbound.tf, #7249) ─────────────────────────────────────────────────────
+
+variable "support_inbound_subdomain" {
+  description = "The label of the receiving host under var.domain. Its MX points at SES inbound (infra/cp-hetzner/inbound-mail.tf in the public repo); the apex MX stays Google Workspace's. The Workspace routing rule forwards support@<domain> to support@<this>.<domain>."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", var.support_inbound_subdomain))
+    error_message = "support_inbound_subdomain must be one lower-case DNS label, such as inbound. Never empty: the apex MX belongs to Google Workspace."
+  }
+}
+
+variable "support_inbound_retention_days" {
+  description = "Days the raw MIME of an inbound support message stays in S3. The console copies what it keeps into its own store at ingest, so this is only a buffer and a replay window."
+  type        = number
+
+  validation {
+    condition     = var.support_inbound_retention_days >= 7 && var.support_inbound_retention_days <= 90
+    error_message = "support_inbound_retention_days must be between 7 (long enough to replay a week-long console outage) and 90."
+  }
+}
+
+variable "support_inbound_webhook_url" {
+  description = <<-EOT
+    The console route SNS posts inbound support-mail notifications to. null creates no HTTPS
+    subscription: mail still lands in S3. It must be https, and the console behind it must already
+    accept the inbound topic ARN (ALETHIA_SUPPORT_INBOUND_TOPIC_ARNS), because the apply waits for
+    SNS's confirmation call to succeed.
+  EOT
+  type        = string
+  nullable    = true
+
+  validation {
+    condition     = var.support_inbound_webhook_url == null || can(regex("^https://[^/]+/api/webhooks/support-inbound$", var.support_inbound_webhook_url))
+    error_message = "support_inbound_webhook_url must be null or an https URL ending in /api/webhooks/support-inbound (the console route, MAIL-L4)."
+  }
+}

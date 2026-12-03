@@ -28,6 +28,7 @@ hand. This stack adds everything else the app needs to send through it.
 | `mail-from.tf` | The custom MAIL FROM `bounce.alethialabs.io` on the identity (its MAIL FROM attributes only; the identity stays read), so SPF aligns as well as DKIM. `tofu output mail_from_dns_records` prints the MX and TXT records to publish first. Step 10. |
 | `sender.tf` | `alethia-ses-sender`: an IAM user that may only `ses:SendEmail` / `ses:SendRawEmail` as the identity and through the configuration sets, and create, read, update, delete and list contacts in the one contact list. **Its access key is not created here.** |
 | `contacts.tf` | The account's one contact list, `alethia`, with a `releases` topic (default OPT_OUT). Release emails go only to contacts that opted in; SES adds the one-click unsubscribe and records it. |
+| `inbound.tf` | Inbound support mail (#7249, transport C): receipt rule set `alethia-inbound` (active) with one rule for `support@inbound.alethialabs.io` that stores the raw MIME in `alethia-support-inbound-<account>` under `support/` and notifies `alethia-support-inbound` (SNS). Its own KMS key, a 30-day expiry, a delivery-failure alarm, and a read-only IAM user `alethia-support-inbound-reader` for the console. Additions only: it changes nothing that sends. Step 11. |
 | `checks.tf` / `checks.tftest.hcl` | Invariants, and a credential-free test that the committed posture plans as claimed and that each refusal fires. CI runs it in `.github/workflows/infra-email-ses-account.yml`. |
 
 ## Design decisions
@@ -417,6 +418,34 @@ change how that forwarded mail is judged.
 
 **Rollback at any stage:** set the record back to the previous stage. That is one DNS edit, and it
 takes effect within the record's TTL.
+
+### 11. Inbound support mail (`inbound.tf`, #7249)
+
+The path is `support@alethialabs.io` (Google Workspace keeps the apex MX) → a Workspace routing rule
+that also delivers to `support@inbound.alethialabs.io` → `MX inbound.alethialabs.io` →
+`inbound-smtp.eu-central-1.amazonaws.com` → the receipt rule → S3 (raw MIME) + SNS → the console's
+`/api/webhooks/support-inbound` (MAIL-L4). The console contract (SNS verification, topic pinning, the S3
+fetch, idempotency on the SES message id, threading) is in alethialabs-io/alethialabs#7249.
+
+- **Receiving in `eu-central-1`.** SES lists `inbound-smtp.eu-central-1.amazonaws.com` as a receiving
+  endpoint, and the subdomain inherits the `alethialabs.io` identity's verification, so no new identity
+  or DKIM record is created.
+- **DNS.** One record, `MX 10 inbound-smtp.eu-central-1.amazonaws.com` on `inbound`, declared in the
+  public repo's `infra/cp-hetzner/inbound-mail.tf`. `tofu output support_inbound` prints it. The apex MX
+  is not touched.
+- **Apply.** `tofu plan -out=tfplan` must read 16 to add, 0 to change, 0 to destroy, with every
+  existing resource a no-op. SES tests its write and publish permissions when it creates the rule, so
+  the rule is created last.
+- **The webhook subscription** waits for MAIL-L4: set `support_inbound_webhook_url` in
+  `terraform.tfvars` once the console accepts the inbound topic (`ALETHIA_SUPPORT_INBOUND_TOPIC_ARNS`),
+  then plan and apply. Until then mail accumulates in S3 for `support_inbound_retention_days` and the
+  console's reconcile sweep ingests it.
+- **The reader's key** is minted outside tofu, exactly like step 5, for `alethia-support-inbound-reader`,
+  into `ALETHIA_SUPPORT_INBOUND_ACCESS_KEY_ID` / `ALETHIA_SUPPORT_INBOUND_SECRET_ACCESS_KEY`, when MAIL-L4
+  is ready to read.
+- **Roll back:** `tofu destroy -target=aws_ses_active_receipt_rule_set.inbound` stops receiving (SES then
+  refuses mail for the subdomain). Removing the whole path is a targeted destroy of the `inbound.tf`
+  addresses, after emptying the bucket. Nothing in it affects sending.
 
 ## Not done here
 

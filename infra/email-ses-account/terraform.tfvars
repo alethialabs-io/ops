@@ -26,3 +26,11 @@ events_webhook_url = "https://alethialabs.io/api/webhooks/ses"
 # lock turns every sign-in email into an AccessDenied. README "Sending credentials" says how to
 # turn it on once the address is stable.
 sender_source_cidrs = []
+
+# Inbound support mail (inbound.tf, #7249). Google Workspace forwards support@ to
+# support@inbound.alethialabs.io, whose MX is SES inbound in email_region.
+support_inbound_subdomain      = "inbound"
+support_inbound_retention_days = 30
+# null until the console serves /api/webhooks/support-inbound (MAIL-L4). Then set it to
+# "https://alethialabs.io/api/webhooks/support-inbound" and apply.
+support_inbound_webhook_url = null
