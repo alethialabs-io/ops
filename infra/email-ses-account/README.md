@@ -26,7 +26,8 @@ hand. This stack adds everything else the app needs to send through it.
 | `cloudwatch.tf` | The bounce-rate (0.05) and complaint-rate (0.001) alarms, as `infra/email-ses`, and `alethia-ses-events-delivery-failed`: any `NumberOfNotificationsFailed` on the events topic in an hour (an undelivered bounce never reaches the app's suppression list). All three notify `alethia-ses-alarms`. There is no per-set reject / rendering-failure alarm: the sets publish events to SNS only, and a per-set CloudWatch metric would need a CloudWatch event destination on each set. |
 | `account.tf` | Account VDM, as `infra/email-ses`, and the account suppression list (BOUNCE + COMPLAINT). The suppression list is already set; this records it. |
 | `mail-from.tf` | The custom MAIL FROM `bounce.alethialabs.io` on the identity (its MAIL FROM attributes only; the identity stays read), so SPF aligns as well as DKIM. `tofu output mail_from_dns_records` prints the MX and TXT records to publish first. Step 10. |
-| `sender.tf` | `alethia-ses-sender`: an IAM user that may only `ses:SendEmail` / `ses:SendRawEmail` as the identity and through the two configuration sets. **Its access key is not created here.** |
+| `sender.tf` | `alethia-ses-sender`: an IAM user that may only `ses:SendEmail` / `ses:SendRawEmail` as the identity and through the configuration sets, and create, read, update, delete and list contacts in the one contact list. **Its access key is not created here.** |
+| `contacts.tf` | The account's one contact list, `alethia`, with a `releases` topic (default OPT_OUT). Release emails go only to contacts that opted in; SES adds the one-click unsubscribe and records it. |
 | `checks.tf` / `checks.tftest.hcl` | Invariants, and a credential-free test that the committed posture plans as claimed and that each refusal fires. CI runs it in `.github/workflows/infra-email-ses-account.yml`. |
 
 ## Design decisions
