@@ -34,6 +34,7 @@ whose sha line `scripts/ci/render-check.sh` reads.
 | `scripts/spend-report/**` | Verbatim, except `scripts/spend-report/README.md`'s GCP apply step (the new provider and `SPEND_GCP_WIF_PROVIDER`), and public #8544 ported ahead of its merge: `tsconfig.json`'s `include` covers `../../packages/email/src` so `pnpm start` (tsx) compiles the layout with the automatic JSX runtime (#8468, "React is not defined"), plus the `pnpm start` test in `tests/render.test.tsx`. |
 | `scripts/gmail-inbox/**` | Verbatim, without `node_modules`. Not a workspace member. |
 | `scripts/ops/restore-drill{,-ec2,-launch}.sh` | Verbatim except two shellcheck directives in `restore-drill.sh`: `deploy/selfhost/` exists only in the public clone the drill instance runs from. |
+| `packages/workload-identity/src/broker.ts` | Verbatim from public `dev` at `839169f1f` (unchanged there since `41d8c3672`, 2026-09-07). The ONE file of that package here, and only because `infra/aws-oidc/e2e-broker.tf` reads it with `file()` for the broker audience and subject: without it the stack cannot `validate` or `plan` from this repo. The package itself stays public (below); if the public file changes, re-copy it before planning this stack. |
 | `packages/{email,typescript-config,eslint-config}/**`, `.nvmrc` | Verbatim at the copy sha. What the spend report imports. These are vendored snapshots: the public repo's release bumps do not reach them. |
 
 New here: `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` (resolved for these members only,
