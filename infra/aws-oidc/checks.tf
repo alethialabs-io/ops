@@ -285,3 +285,46 @@ check "web_deploy_sub_does_not_reach_the_write_roles" {
     error_message = "the ${local.web_deploy_sub} subject must NOT be in the shared deployer_trust - a second repo must never reach alethia-cp-deployer (state + secret write) or alethia-runner-release-deployer (ECR + ECS)."
   }
 }
+
+# ── The ops repo's production deploy (#7971, public #8068): exactly two roles, exact subjects ──
+# The ops subject must reach alethia-deploy-reader and alethia-cp-deployer, and nothing else; the
+# public repo's subjects must still be on both until a later apply removes them deliberately.
+check "ops_deploy_sub_is_exact" {
+  assert {
+    condition = alltrue([
+      can(regex("^repo:[^:*]+/[^:*]+:environment:[^:*]+$", local.ops_deploy_sub)),
+      local.ops_deploy_sub == "repo:alethialabs-io@293964056/ops@1477720266:environment:production",
+    ])
+    error_message = "the ops deploy subject must be exactly repo:alethialabs-io@293964056/ops@1477720266:environment:production (immutable-subject form, the production environment restricted to ops main) - got ${local.ops_deploy_sub}. Changing it is a deliberate edit of this check too."
+  }
+}
+
+check "deploy_reader_and_cp_deployer_trust_the_ops_deploy_environment" {
+  assert {
+    condition = alltrue([
+      strcontains(data.aws_iam_policy_document.deploy_reader_trust.json, local.ops_deploy_sub),
+      strcontains(data.aws_iam_policy_document.cp_deployer_trust.json, local.ops_deploy_sub),
+    ])
+    error_message = "alethia-deploy-reader and alethia-cp-deployer must both trust ${local.ops_deploy_sub} - without it the ops deploy (deploy.yml, deploy-dry-run.yml) cannot read the prod secret, and infra/cp-hetzner cannot reach its state from ops."
+  }
+}
+
+check "public_subjects_survive_the_ops_grant" {
+  assert {
+    condition = alltrue(flatten([for doc in [data.aws_iam_policy_document.deploy_reader_trust.json, data.aws_iam_policy_document.cp_deployer_trust.json] : [
+      for s in local.oidc_subs : strcontains(doc, s)
+    ]]))
+    error_message = "adding the ops subject must not drop ${jsonencode(local.oidc_subs)} from alethia-deploy-reader or alethia-cp-deployer: the public Deploy Console remains the production deploy until ops is armed."
+  }
+}
+
+check "ops_deploy_sub_does_not_reach_other_roles" {
+  assert {
+    condition = alltrue([
+      !strcontains(data.aws_iam_policy_document.deployer_trust.json, local.ops_deploy_sub),
+      !strcontains(data.aws_iam_policy_document.e2e_nightly_trust.json, local.ops_deploy_sub),
+      !strcontains(data.aws_iam_policy_document.spend_reporter_trust.json, local.ops_deploy_sub),
+    ])
+    error_message = "${local.ops_deploy_sub} must reach alethia-deploy-reader and alethia-cp-deployer ONLY - never the shared deployer_trust (alethia-runner-release-deployer: ECR push + ECS roll), the e2e role or the spend reporter."
+  }
+}

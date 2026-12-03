@@ -48,9 +48,23 @@ locals {
   # environment sub, granted to the reader ALONE, never to deployer_trust's write roles.
   web_deploy_sub = "repo:${var.web_deploy_repo}:environment:${var.web_deploy_environment}"
 
+  # The hosted production deploy moves to the private ops repo (#7971; public #8068, which says
+  # that once this stack lives in ops "this unit becomes a private-repo step"). ONE exact
+  # environment subject, granted to exactly two roles, each through its OWN trust document:
+  #   - alethia-deploy-reader: ops deploy.yml / deploy-dry-run.yml read the prod secret;
+  #   - alethia-cp-deployer:   infra/cp-hetzner's tofu state, once the box IaC moves to ops.
+  # It is NOT added to `oidc_subs`/`deployer_trust`: that document is also
+  # alethia-runner-release-deployer's (ECR push + ECS roll), which ops has no use for.
+  # The public repo's subjects stay: the public Deploy Console remains production's deploy until
+  # ops is armed (OPS_DEPLOY_ARMED), and dropping them is a later, separate apply.
+  ops_deploy_sub = "repo:${var.ops_repo}:environment:${var.ops_environment}"
+
   # Every subject the reader admits, in one place, so checks.tf can assert over the whole set
   # rather than over the half it happens to know about.
-  deploy_reader_subs = concat(local.oidc_subs, [local.cli_release_sub, local.web_deploy_sub])
+  deploy_reader_subs = concat(local.oidc_subs, [local.cli_release_sub, local.web_deploy_sub, local.ops_deploy_sub])
+
+  # The same for alethia-cp-deployer, which gained its own trust document for the ops subject.
+  cp_deployer_subs = concat(local.oidc_subs, [local.ops_deploy_sub])
 }
 
 data "aws_caller_identity" "current" {}
