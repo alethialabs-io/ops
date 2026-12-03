@@ -8,7 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 The company half of the SES stack, in the Alethia platform account (**270587882865**,
 `eu-central-1`). It moved here from the public repo in alethialabs-io/alethialabs#7970 (maintainer
 ruling 2026-12-03); the self-host SES reference stack, `infra/email-ses` outside this directory,
-stays public, with its `RETIRE.md` runbook. Same path, same state
+stays public. Its retirement runbook, [`../RETIRE.md`](../RETIRE.md), moved here too. Same path, same state
 (`alethia-tofu-state-270587882865` · `ses-bootstrap/terraform.tfstate`): never apply it from both
 repos.
 
@@ -18,7 +18,7 @@ It owns:
 - the shared **state bucket** `alethia-tofu-state-270587882865` that most of the account's stacks
   keep their state in;
 - the retired SES pieces: the deploy role `alethia-ses-deployer`, the send policy on
-  `alethia-ses-sender` and the `alethia-ses-smtp-gmail` user. The public `infra/email-ses/RETIRE.md`
+  `alethia-ses-sender` and the `alethia-ses-smtp-gmail` user. [`RETIRE.md`](../RETIRE.md)
   step 3 destroys exactly these five resources with `-target`, from this directory.
 
 **Never run an untargeted `tofu destroy` here**, and never an untargeted `tofu apply` once step 3 has
@@ -42,7 +42,7 @@ tofu output -raw deployer_role_arn
 
 To run the public main stack as that role, add your admin ARN to `admin_principal_arns` and assume
 it, or use admin credentials directly. The public repo's CI no longer assumes the role, so the
-hosted `alethia-ses-deployer` is retired in `RETIRE.md` step 3.
+hosted `alethia-ses-deployer` is retired in [`RETIRE.md`](../RETIRE.md) step 3.
 
 ## 2. SMTP credentials for Gmail "Send mail as" (reply *as* the addresses)
 

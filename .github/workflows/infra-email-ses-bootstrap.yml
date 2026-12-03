@@ -3,7 +3,7 @@
 #
 # Static validation for infra/email-ses/bootstrap: the platform account's (270587882865) GitHub OIDC
 # provider, shared OpenTofu state bucket, and the retired SES deploy role, send policy and Gmail SMTP
-# user (README.md here, and the public repo's infra/email-ses/RETIRE.md). It moved here from the
+# user (bootstrap/README.md and infra/email-ses/RETIRE.md here). It moved here from the
 # public repo in #7970; the self-host SES reference stack (infra/email-ses outside bootstrap/) stays
 # public. Credential-free by design: the stack owns IAM and is applied by hand by a maintainer, so
 # there is NO apply job and no `id-token` permission. The public infra-email-ses.yml ran the same
