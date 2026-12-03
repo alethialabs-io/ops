@@ -29,7 +29,7 @@ own `node_modules`) so `googleapis` never touches the monorepo.
    address in the email Cloudflare sends. Otherwise the alias-verification emails below
    never arrive.
 2. **SES SMTP credentials** — mint them once from the `alethia-ses-smtp-gmail` IAM user
-   (created by `infra/email-ses/bootstrap`). See `infra/email-ses/README.md` §6. Export:
+   (created by `infra/email-ses/bootstrap`). See `infra/email-ses/bootstrap/README.md` §2. Export:
    ```bash
    export SES_SMTP_USER=AKIA...              # SMTP username
    export SES_SMTP_PASSWORD='...'            # SMTP password (HMAC of the secret key)

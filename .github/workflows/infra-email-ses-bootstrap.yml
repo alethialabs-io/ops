@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Static validation for infra/email-ses/bootstrap: the platform account's (270587882865) GitHub OIDC
+# provider, shared OpenTofu state bucket, and the retired SES deploy role, send policy and Gmail SMTP
+# user (README.md here, and the public repo's infra/email-ses/RETIRE.md). It moved here from the
+# public repo in #7970; the self-host SES reference stack (infra/email-ses outside bootstrap/) stays
+# public. Credential-free by design: the stack owns IAM and is applied by hand by a maintainer, so
+# there is NO apply job and no `id-token` permission. The public infra-email-ses.yml ran the same
+# fmt/tflint/Trivy checks over this directory (recursively) before the move.
+
+name: Infra - email SES bootstrap
+
+on:
+  pull_request:
+    paths:
+      - "infra/email-ses/**"
+      - "infra/.trivyignore"
+      - "infra/.tflint.hcl"
+      - "infra/.trivy.yaml"
+      - ".github/workflows/infra-email-ses-bootstrap.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/email-ses/**"
+
+# `github.ref`, not the PR number: this also fires on `push` (see infra-backup-account.yml).
+concurrency:
+  group: infra-email-ses-bootstrap-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  TF_DIR: infra/email-ses
+  TOFU_VERSION: "1.10.10"
+
+jobs:
+  validate:
+    name: Validate + IaC checks (no backend, no secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      - name: OpenTofu validate (bootstrap)
+        working-directory: ${{ env.TF_DIR }}/bootstrap
+        run: |
+          tofu init -backend=false
+          tofu validate
+
+      - name: IaC checks (fmt + tflint + Trivy)
+        uses: ./.github/actions/iac-checks
+        with:
+          working-directory: ${{ env.TF_DIR }}
