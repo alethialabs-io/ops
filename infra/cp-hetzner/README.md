@@ -1,0 +1,197 @@
+<!--
+SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# cp-hetzner
+
+Hetzner Cloud control-plane box running the Alethia control plane. One of the per-cloud `cp-*`
+siblings — see [`infra/README.md`](../README.md). (Distinct from `status/`, the separate Gatus
+status-page VPS.)
+
+- **Moved here** from the public repo (alethialabs-io/alethialabs#7971, alethialabs-io/alethialabs#8070) on 2026-12-04, with
+  the **same state**: only the code moved, nothing was migrated. Copied from public `main` at
+  `c48d6bd4f` (identical to public `dev` at `c1aba7528`). The first plan from this repo read *No
+  changes*. **Never apply this stack from both repos**: the public workflow's apply job is removed
+  by alethialabs-io/alethialabs#8070, and until that change reaches public `main` nothing may touch `infra/cp-hetzner` there.
+- **Providers:** Hetzner Cloud (`hcloud`), Cloudflare. **State:** AWS S3
+  `alethia-tofu-state-270587882865` · `hetzner/terraform.tfstate` (eu-central-1, bucket versioned),
+  locked by S3 lockfile (`use_lockfile = true`; there is no DynamoDB table).
+- **CI:** [`infra-cp-hetzner.yml`](../../.github/workflows/infra-cp-hetzner.yml) validates only: no
+  backend, no secrets, no `id-token`. There is no apply job.
+
+## Applying
+
+By hand, from a reviewed plan, with OpenTofu **1.10.10** (the version that wrote the state; a newer
+binary would rewrite the state's version on apply). Every input without a default is a key of the
+vault `alethia/prod/env`: `HCLOUD_TOKEN`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`,
+`CLOUDFLARE_ACCOUNT_ID`, `DEPLOY_SSH_PUBLIC_KEY`, exported as the matching `TF_VAR_*`. Use the
+credential broker so they stay in the child's environment, and never `set -x`.
+
+1. Back up the state first: copy the current S3 object version to
+   `~/.alethia/backups/tfstate/<UTC ts>/` with its `VersionId`, a `SHA256SUMS` and a `MANIFEST`.
+2. `cp backend.hcl.example backend.hcl && tofu init -backend-config=backend.hcl` (AWS credentials
+   for account 270587882865).
+3. `tofu plan -out=tfplan`. Read it. Nothing here may show **destroy** or **replace**.
+4. `tofu apply tfplan`, then `tofu plan` again: it must read *No changes*.
+5. Only if `server_ipv4` or the tunnel changed: merge `DEPLOY_HOST` (`tofu output -raw server_ipv4`)
+   and `TUNNEL_TOKEN` (`tofu output -raw tunnel_token`) into `alethia/prod/env`, without printing
+   either. The public apply job used to do this on every apply. Neither changes unless the server or
+   the tunnel is replaced, and `prevent_destroy` refuses both.
+
+## Delete protection
+
+The server `alethia-cp` and the data volume `alethia-data` (production Postgres and object
+storage) carry two independent guards:
+
+- `delete_protection = true` on both, and `rebuild_protection = true` on the server: Hetzner's API
+  refuses a delete or rebuild, whoever asks (console, `hcloud`, tofu).
+- `lifecycle { prevent_destroy = true }` on both: tofu refuses any plan that would destroy them,
+  and that includes a **replacement**. A change to `user_data`, `image` or `location` (all
+  force-new on the server) now fails the plan with an error, instead of planning a silent rebuild.
+
+Removing either is a **deliberate two-step**, never one PR:
+
+1. A reviewed PR that drops the flags (sets the protections to `false`, removes `prevent_destroy`),
+   applied on its own. That apply is an in-place update and destroys nothing.
+2. Only then a second change that performs the destroy or replacement, after the data on the
+   volume has a verified backup somewhere off the box.
+
+## Expected plan
+
+Bare issue and PR numbers in this file are in the public repo, `alethialabs-io/alethialabs`.
+
+**No changes.** Everything this stack declares is in state. The `get` record (#7151), the `admin`
+record and delete protection were applied by 2026-12-02. The four Workspace records and the two
+`bounce` MAIL FROM records were imported by the `main` apply of 2026-12-03 (run 47118922531: 6
+imported, 6 changed in place to write back `content` and `allow_overwrite`, 0 destroyed). A
+read-only plan against that state the same day read *No changes*. The import blocks that adopted
+these records (`dns-imports.tf`, `mail-imports.tf`) and the `removed` blocks for the old Email
+Routing objects had then done their job, and were deleted (#7151, #4374).
+
+`inbound-mail.tf` adopted the `inbound` MX (published by hand on 2026-12-03) in the public `main`
+apply of 2026-12-04 (run 47304709393: 1 imported, 1 changed, 0 destroyed), the last apply from the
+public repo. The first plan from this repo, the same day, read *No changes*; the import block is
+now a no-op and can be dropped.
+
+Nothing in this stack should show **destroy** or **replace**; if it does, stop and read why.
+
+## Company mail — Google Workspace (#7261)
+
+Mail for the `alethialabs.io` apex is Google Workspace, since 2026-11-22. `mail.tf` declares the
+four apex records Workspace needs. They were created by hand and then imported:
+
+| Record | Value | Adopted by |
+|---|---|---|
+| `MX` `@` | `1 smtp.google.com` | import, literal id |
+| `TXT` `@` | `v=spf1 include:_spf.google.com ~all` | import, literal id |
+| `TXT` `google._domainkey` | Google DKIM, 2048-bit | import, literal id |
+| `TXT` `@` | `google-site-verification=…` | import, literal id |
+
+The apex addresses the product prints (`support@`, `sales@`, `legal@`, `privacy@`, `security@`,
+`feedback@`, `dmarc@`) are aliases of one Workspace user, configured in the Workspace admin console.
+Google rejects unknown local-parts. There is no catch-all. `_dmarc` is unchanged and is not declared here.
+
+**SES does not use the apex records.** SES signs with its own Easy DKIM selectors, and reads
+nothing from the apex MX or SPF. Do not add an SES or Cloudflare `include:` to the apex SPF.
+
+### SES custom MAIL FROM — `bounce.alethialabs.io` (#7248, #8566)
+
+SES sends with the envelope sender on `bounce.alethialabs.io`, so SPF aligns with the apex as well as
+DKIM. The MAIL FROM attribute on the SES identity is in the ops repo (#7248). Its two DNS records are
+here: `mail.tf` declares them. They were published by hand on 2026-11-30 and then imported.
+
+| Record | Value | Adopted by |
+|---|---|---|
+| `MX` `bounce` | `10 feedback-smtp.eu-central-1.amazonses.com` | import, literal id |
+| `TXT` `bounce` | `v=spf1 include:amazonses.com ~all` | import, literal id |
+
+Both have TTL 3600, and the Cloudflare record comment they were published with is declared verbatim.
+If the MX does not resolve, SES falls back to the `amazonses.com` MAIL FROM (`USE_DEFAULT_VALUE`).
+Mail still goes out, but SPF stops aligning. The region in the MX host must match the identity's
+sending region.
+
+```sh
+dig +short MX bounce.alethialabs.io   # expect exactly: 10 feedback-smtp.eu-central-1.amazonses.com.
+```
+
+### Cloudflare Email Routing is disabled and retired
+
+Cloudflare Email Routing for the zone was **disabled out of band on 2026-11-22**. While it was
+enabled, Cloudflare kept its own locked `route{1,2,3}.mx.cloudflare.net` records on the apex,
+refused to add any other MX, and re-added its records on a re-sync after they had been removed by
+hand. Disabling it removed those three MX records and its `cf2024-1._domainkey` record. The Google
+MX was added after that.
+
+`email-routing.tf` and `email-routing-imports.tf` are deleted, together with the
+`manage_email_routing`, `email_forward_to`, `email_routing_address_id` and `email_routing_rule_ids`
+inputs and the workflow lines that loaded them. A stale `MANAGE_EMAIL_ROUTING` key in the secret
+does nothing: the workflow no longer reads it, and tofu ignores an undeclared `TF_VAR_`. Nothing in
+this stack declares `cloudflare_email_routing_settings`, whose create is the call that enables
+routing. No routing object was ever in this stack's state.
+
+**Disabled is not empty.** On 2026-12-03 (#4374) the zone's routing read `enabled: false`, status
+`unconfigured`, but the account still held the old routing rules (one per address), an enabled
+drop catch-all and the destination addresses. They do nothing while routing is off. Re-enabling
+routing for the zone, for any reason, would re-arm them, so delete them in the dashboard first.
+
+Check that only Google is on the apex:
+
+```sh
+dig +short MX alethialabs.io     # expect exactly: 1 smtp.google.com.
+```
+
+### Looking up a record id
+
+Use this to find the id of a live record that has to be adopted by an `import` block. The token
+needs DNS read on the zone:
+
+```sh
+curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  "https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/dns_records?per_page=100" \
+  | jq -r '.result[] | select(.type == "MX" or .type == "TXT") | [.id, .type, .name, .content] | @tsv'
+```
+
+Here, run it as `pnpm creds prod-env -- bash -c '…'`, so the token stays in the child's
+environment.
+
+### Inbound support mail — `inbound.alethialabs.io` (#7249, #7246)
+
+Inbound support mail to the console does not use the apex (maintainer ruling 2026-12-03, transport C).
+A Google Workspace routing rule also delivers `support@` to `support@inbound.alethialabs.io`. That
+subdomain's MX points at SES receiving in the `alethia-email` account, where a receipt rule stores the
+raw message in S3 and notifies the console over SNS. The SES side is in the ops repo,
+`infra/email-ses-account/inbound.tf`. `inbound-mail.tf` declares the one DNS record and adopts the copy
+published by hand on 2026-12-03:
+
+| Record | Value | Adopted by |
+|---|---|---|
+| `MX` `inbound` | `10 inbound-smtp.eu-central-1.amazonaws.com` | import, literal id |
+
+**The Workspace half is an admin-console step, not code** (a super admin, once):
+
+1. Google Admin console → **Apps → Google Workspace → Gmail → Routing**, at the top-level
+   organizational unit.
+2. **Routing → Configure** (add a setting). Description: `support@ → console (SES inbound)`.
+3. **Email messages to affect:** *Inbound* and *Internal – receiving*.
+4. **Envelope filter:** *Only affect specific envelope recipients* → *Single email address* →
+   `support@alethialabs.io`.
+5. **For the above types of messages, do the following:** *Modify message* → **Also deliver to** →
+   *Add more recipients* → **Add** → *Advanced* → *Change envelope recipient* → *Replace recipient*
+   → `support@inbound.alethialabs.io`.
+6. In the same recipient's options, under **Spam**, tick *Do not deliver spam to this recipient*,
+   so only mail Google accepted as non-spam reaches the console. Save.
+7. Test: send a message to `support@alethialabs.io` from an outside mailbox. It arrives in the
+   Workspace inbox as before, and an object appears under `support/` in
+   `alethia-support-inbound-604925221417` within a minute.
+
+If `support@` is an alias of a user rather than a user or group, the envelope recipient Google
+matches is still `support@alethialabs.io`, so the same filter applies.
+
+There is no SPF or DKIM record on `inbound`, because nothing sends from it. Cloudflare Email Routing
+stays disabled, so the Worker design (and its open question about the apex MX) is retired.
+
+```sh
+dig +short MX inbound.alethialabs.io   # expect exactly: 10 inbound-smtp.eu-central-1.amazonaws.com.
+dig +short MX alethialabs.io           # still exactly:  1 smtp.google.com.
+```
