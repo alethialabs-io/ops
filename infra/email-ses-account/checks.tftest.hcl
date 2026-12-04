@@ -277,8 +277,8 @@ run "inbound_support_mail_plans_additions_only" {
     error_message = "the inbound topic must use its own key and SHA256 signatures."
   }
   assert {
-    condition     = length(aws_sns_topic_subscription.inbound_https) == 0
-    error_message = "the committed posture has no console route yet (MAIL-L4), so no HTTPS subscription."
+    condition     = length(aws_sns_topic_subscription.inbound_https) == 1 && aws_sns_topic_subscription.inbound_https[0].endpoint == "https://alethialabs.io/api/webhooks/support-inbound" && aws_sns_topic_subscription.inbound_https[0].protocol == "https"
+    error_message = "the committed posture subscribes the console's support-inbound route (MAIL-L4 is live, alethialabs#7250) over https."
   }
   assert {
     condition     = strcontains(data.aws_iam_policy_document.inbound_bucket.json, "receipt-rule-set/alethia-inbound:receipt-rule/support-to-s3") && strcontains(data.aws_iam_policy_document.inbound_topic.json, "receipt-rule-set/alethia-inbound:receipt-rule/support-to-s3")
@@ -307,6 +307,18 @@ run "inbound_webhook_set_plans_one_https_subscription" {
   assert {
     condition     = length(aws_sns_topic_subscription.inbound_https) == 1 && aws_sns_topic_subscription.inbound_https[0].protocol == "https"
     error_message = "a set inbound webhook must plan one HTTPS subscription."
+  }
+}
+
+run "inbound_webhook_null_plans_no_https_subscription" {
+  command = plan
+  variables {
+    support_inbound_webhook_url = null
+  }
+
+  assert {
+    condition     = length(aws_sns_topic_subscription.inbound_https) == 0
+    error_message = "a null inbound webhook (mail lands in S3 only) must plan no HTTPS subscription."
   }
 }
 
