@@ -3,7 +3,15 @@
 #
 # CI for ops. Hermetic: no secrets, no OIDC, no environment, no box. Every PR into main and every
 # push to main. `CI required` is the single required check (Mergify's merge condition, and the main
-# ruleset's once one exists): it needs every other job, so adding a job here makes it required.
+# ruleset `protect-main`'s required status check): it needs every other job, so adding a job here
+# makes it required.
+#
+# That includes each IaC stack's `Validate (+ test) + IaC checks` (the infra-*.yml reusable
+# workflows). They used to run on their own path-filtered triggers OUTSIDE this file, so a red one
+# did not gate anything: ops#24 merged with a failing `tofu test` (2026-12-04). Requiring them by
+# name would instead block every PR that does not touch the stack, since a path-filtered check never
+# reports. So `changes` is the path filter and `CI required` accepts a SKIPPED leg only when
+# `changes` said that stack was untouched.
 
 name: CI
 
@@ -58,6 +66,7 @@ jobs:
           node-version: 22
       # Each self-test's EXIT CODE is the verdict; the output is the report.
       - run: bash scripts/ci/box-known-hosts.sh --self-test
+      - run: bash scripts/ci/iac-changes.sh --self-test
       - run: bash scripts/ci/web-image-tags.sh --self-test
       - run: bash scripts/ci/hosted-image.sh --self-test
       - run: bash scripts/ci/env-digest.sh --self-test
@@ -100,19 +109,109 @@ jobs:
           persist-credentials: false
       - run: bash scripts/ci/render-check.sh
 
+  # Which IaC stacks this change touches (scripts/ci/iac-changes.sh). A PR is diffed against its
+  # merge commit's first parent, which is exactly what merging it would change; a push to main
+  # against the commit it replaced. When either cannot be read, every stack runs.
+  changes:
+    name: Which IaC stacks changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      infra-aws-oidc: ${{ steps.diff.outputs.infra-aws-oidc }}
+      infra-backup-account: ${{ steps.diff.outputs.infra-backup-account }}
+      infra-books-archive: ${{ steps.diff.outputs.infra-books-archive }}
+      infra-cp-hetzner: ${{ steps.diff.outputs.infra-cp-hetzner }}
+      infra-email-ses-account: ${{ steps.diff.outputs.infra-email-ses-account }}
+      infra-email-ses-bootstrap: ${{ steps.diff.outputs.infra-email-ses-bootstrap }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+            files="$(git diff --name-only HEAD^1 HEAD)"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] &&
+            git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files="$(git diff --name-only "$BEFORE" HEAD)"
+          else
+            echo "::notice::no diff base for '$EVENT'; validating every stack"
+            files=""
+            all=1
+          fi
+          printf '%s\n' "$files"
+          if [ "${all:-0}" = 1 ]; then out="$(bash scripts/ci/iac-changes.sh --all)"; else out="$(printf '%s\n' "$files" | bash scripts/ci/iac-changes.sh)"; fi
+          echo "$out"
+          printf '%s\n' "$out" >>"$GITHUB_OUTPUT"
+
+  infra-aws-oidc:
+    name: infra/aws-oidc
+    needs: changes
+    if: ${{ needs.changes.outputs.infra-aws-oidc == 'true' }}
+    uses: ./.github/workflows/infra-aws-oidc.yml
+
+  infra-backup-account:
+    name: infra/backup-account
+    needs: changes
+    if: ${{ needs.changes.outputs.infra-backup-account == 'true' }}
+    uses: ./.github/workflows/infra-backup-account.yml
+
+  infra-books-archive:
+    name: infra/books-archive
+    needs: changes
+    if: ${{ needs.changes.outputs.infra-books-archive == 'true' }}
+    uses: ./.github/workflows/infra-books-archive.yml
+
+  infra-cp-hetzner:
+    name: infra/cp-hetzner
+    needs: changes
+    if: ${{ needs.changes.outputs.infra-cp-hetzner == 'true' }}
+    uses: ./.github/workflows/infra-cp-hetzner.yml
+
+  infra-email-ses-account:
+    name: infra/email-ses-account
+    needs: changes
+    if: ${{ needs.changes.outputs.infra-email-ses-account == 'true' }}
+    uses: ./.github/workflows/infra-email-ses-account.yml
+
+  infra-email-ses-bootstrap:
+    name: infra/email-ses (bootstrap)
+    needs: changes
+    if: ${{ needs.changes.outputs.infra-email-ses-bootstrap == 'true' }}
+    uses: ./.github/workflows/infra-email-ses-bootstrap.yml
+
   required:
     name: CI required
     if: ${{ always() }}
-    needs: [shellcheck, actionlint, self-tests, render]
+    needs: [shellcheck, actionlint, self-tests, render, changes, infra-aws-oidc, infra-backup-account, infra-books-archive, infra-cp-hetzner, infra-email-ses-account, infra-email-ses-bootstrap]
     runs-on: ubuntu-latest
     steps:
+      # Every job must succeed. An infra leg may instead be SKIPPED, but only when `changes`
+      # succeeded and said `false` for it — a leg skipped for any other reason is a failure.
       - name: Every job passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          for r in $RESULTS; do
-            if [ "$r" != "success" ]; then
-              echo "::error::a required job concluded '$r'"
-              exit 1
-            fi
-          done
+          set -euo pipefail
+          bad="$(jq -r '
+            (.changes.result == "success") as $changes_ok
+            | (.changes.outputs // {}) as $touched
+            | to_entries[]
+            | select(
+                .value.result != "success"
+                and ((.key | startswith("infra-"))
+                  and .value.result == "skipped"
+                  and $changes_ok
+                  and ($touched[.key] // "") == "false" | not)
+              )
+            | "\(.key) concluded \(.value.result)"' <<<"$NEEDS")"
+          if [ -n "$bad" ]; then
+            while IFS= read -r line; do echo "::error::a required job $line"; done <<<"$bad"
+            exit 1
+          fi
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"

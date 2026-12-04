@@ -11,23 +11,13 @@
 
 name: Infra - email SES bootstrap
 
+# Called by ci.yml (job `infra-email-ses-bootstrap`), never on its own: `CI required` needs that leg, so a red
+# validation here keeps a PR out of the Mergify queue. ci.yml decides when it runs
+# (scripts/ci/iac-changes.sh: this stack's directory, its workflow file, or the shared IaC config)
+# and owns the concurrency group. A pull_request/push trigger here would add a second, unrequired
+# run — which is how ops#24 merged with a failing `tofu test`.
 on:
-  pull_request:
-    paths:
-      - "infra/email-ses/**"
-      - "infra/.trivyignore"
-      - "infra/.tflint.hcl"
-      - "infra/.trivy.yaml"
-      - ".github/workflows/infra-email-ses-bootstrap.yml"
-  push:
-    branches: [main]
-    paths:
-      - "infra/email-ses/**"
-
-# `github.ref`, not the PR number: this also fires on `push` (see infra-backup-account.yml).
-concurrency:
-  group: infra-email-ses-bootstrap-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
 
 permissions:
   contents: read
