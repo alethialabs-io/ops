@@ -31,6 +31,6 @@ sender_source_cidrs = []
 # support@inbound.alethialabs.io, whose MX is SES inbound in email_region.
 support_inbound_subdomain      = "inbound"
 support_inbound_retention_days = 30
-# null until the console serves /api/webhooks/support-inbound (MAIL-L4). Then set it to
-# "https://alethialabs.io/api/webhooks/support-inbound" and apply.
-support_inbound_webhook_url = null
+# The console route (MAIL-L4, alethialabs#8636). Set only once production serves it with the inbound
+# keys in its .env (MAIL-L3, alethialabs#7250): SNS confirms the subscription by calling this URL.
+support_inbound_webhook_url = "https://alethialabs.io/api/webhooks/support-inbound"
