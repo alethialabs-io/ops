@@ -2,7 +2,11 @@
 #
 # Same shape as alethialabs-io/web's (and the monorepo's dev queue): a non-draft PR with no unresolved
 # review threads is queued automatically, re-tested on top of main in the queue, and squash-merged
-# when `CI required` (shellcheck, actionlint, the self-tests, the compose render) passes. Mergify
+# when `CI required` (shellcheck, actionlint, the self-tests, the compose render, and the
+# `Validate + test + IaC checks` of every IaC stack the PR touches) passes. `CI required` is also the
+# `protect-main` ruleset's required status check, so the two gates read the same aggregate. Do not
+# name a per-stack Validate check here: it is path-filtered (ci.yml `changes`), and a check that
+# never reports would hold every PR that does not touch that stack. Mergify
 # reads this file from main, so it binds from the first merge after it lands.
 #
 # A merge here changes what the NEXT production deploy runs, but deploys nothing by itself: every
