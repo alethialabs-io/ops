@@ -105,6 +105,16 @@ OIDC cutover. The e2e cloud-account stacks (`infra/{aws,azure,gcp}-e2e`) stay pu
 Each stack's `backend.hcl.example` names the same S3 state the public copy used. **Never apply the
 same stack from both repos.**
 
+### The production box's IaC (`infra/cp-hetzner`, #7971 cutover step 7)
+
+[`infra/cp-hetzner`](infra/cp-hetzner/README.md) is the hosted control-plane box itself: the Hetzner
+server, data volume, firewall and Primary IPs, and its Cloudflare tunnel, DNS and Access. It moved
+here on 2026-12-04 with the same state (`hetzner/terraform.tfstate`); the first plan from this repo
+read *No changes*. Its workflow validates only. It is applied by hand from a reviewed plan, with the
+runbook in its README, and never with `-auto-approve`. The public repo's apply job is removed by
+alethialabs-io/alethialabs#8070; the public directory itself is deleted later (alethialabs-io/alethialabs#8072), once an apply
+from here has proven this path.
+
 ## Configuration
 
 Nothing here is a secret. Secrets stay in the AWS vault `alethia/prod/env`, read over OIDC.
