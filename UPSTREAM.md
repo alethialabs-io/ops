@@ -30,3 +30,10 @@ New here (no public counterpart): `scripts/ci/{box-known-hosts,lib-box,fetch-web
 (`apps/console/scripts/e2e/post-deploy-smoke.ts` and its helpers, checked out by the `smoke` job).
 
 When the public copies change before cutover step 8, port the change here and bump the sha above.
+
+## Moved later: `infra/cp-hetzner` (cutover step 7, 2026-12-04)
+
+| Here | There | Changed |
+|---|---|---|
+| `infra/cp-hetzner/**` | `infra/cp-hetzner/**` at public `main` `c48d6bd4f` (identical at `dev` `c1aba7528`) | Comments and README only: CI validates and the stack is applied by hand (README, "Applying"); same backend, same state, so nothing was migrated. |
+| `.github/workflows/infra-cp-hetzner.yml` | same path | Validate-only. The public copy's `apply` job (`tofu apply -auto-approve` on push to `main`, then the `DEPLOY_HOST`/`TUNNEL_TOKEN` vault write-back) is not copied; the write-back is step 5 of the README's runbook. |
