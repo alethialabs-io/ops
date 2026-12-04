@@ -11,28 +11,13 @@
 
 name: Infra - email SES account
 
+# Called by ci.yml (job `infra-email-ses-account`), never on its own: `CI required` needs that leg, so a red
+# validation here keeps a PR out of the Mergify queue. ci.yml decides when it runs
+# (scripts/ci/iac-changes.sh: this stack's directory, its workflow file, or the shared IaC config)
+# and owns the concurrency group. A pull_request/push trigger here would add a second, unrequired
+# run — which is how ops#24 merged with a failing `tofu test`.
 on:
-  pull_request:
-    paths:
-      - "infra/email-ses-account/**"
-      - "infra/.trivyignore"
-      - "infra/.tflint.hcl"
-      - "infra/.trivy.yaml"
-      - ".github/workflows/infra-email-ses-account.yml"
-  push:
-    branches: [main]
-    paths:
-      - "infra/email-ses-account/**"
-
-# `github.ref`, not the PR number: this also fires on `push`, where the number renders empty and
-# every push to main would collapse into one group (see infra-aws-oidc.yml).
-# CONCURRENCY HYGIENE (2026-11-22): `cancel-in-progress` is true only for `pull_request`, so a push to
-# the deploy branch (an apply) is never cancelled mid-flight; push runs on one ref still SERIALISE,
-# and a newer push replaces a still-PENDING one, which is the apply that would have been superseded
-# anyway. `github.event_name` is in the group so a dispatch never shares a group with a push.
-concurrency:
-  group: infra-email-ses-account-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
 
 permissions:
   contents: read
