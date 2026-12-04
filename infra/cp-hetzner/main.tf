@@ -185,3 +185,5 @@ resource "cloudflare_record" "get" {
   proxied = true
   ttl     = 1
 }
+
+resource   "null_resource"   "x" {}
