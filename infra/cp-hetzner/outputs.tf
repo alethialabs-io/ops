@@ -49,3 +49,24 @@ output "egress_ips_published" {
   description = "Comma-separated CIDR list for ALETHIA_EGRESS_IPS (IPv4 /32 first, then the IPv6 /64)."
   value       = join(",", ["${hcloud_primary_ip.egress_v4.ip_address}/32", hcloud_primary_ip.egress_v6.ip_network])
 }
+
+# ── Deploy SSH over the tunnel (alethialabs-io/harness#14) ─────────────────────
+# Merged into the alethia/prod/env vault by README "Deploy SSH over the tunnel": the hostname as
+# DEPLOY_SSH_TUNNEL_HOST, the token as DEPLOY_SSH_ACCESS_CLIENT_ID / DEPLOY_SSH_ACCESS_CLIENT_SECRET.
+
+output "deploy_ssh_hostname" {
+  description = "Hostname the deploy workflows SSH to through the tunnel (DEPLOY_SSH_TUNNEL_HOST)."
+  value       = local.deploy_ssh_hostname
+}
+
+output "deploy_ssh_access_client_id" {
+  description = "Access service token client id for deploy SSH (DEPLOY_SSH_ACCESS_CLIENT_ID)."
+  value       = cloudflare_zero_trust_access_service_token.deploy_ssh.client_id
+  sensitive   = true
+}
+
+output "deploy_ssh_access_client_secret" {
+  description = "Access service token client secret for deploy SSH (DEPLOY_SSH_ACCESS_CLIENT_SECRET)."
+  value       = cloudflare_zero_trust_access_service_token.deploy_ssh.client_secret
+  sensitive   = true
+}
