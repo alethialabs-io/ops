@@ -136,6 +136,12 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "cp" {
       hostname = "get.${var.domain}"
       service  = "http://caddy:80"
     }
+    # The deploy path's SSH (deploy-ssh.tf). Gated by the Access application on the same
+    # hostname: only the deploy service token gets a stream through.
+    ingress_rule {
+      hostname = local.deploy_ssh_hostname
+      service  = var.deploy_ssh_origin
+    }
     # Required catch-all.
     ingress_rule {
       service = "http_status:404"

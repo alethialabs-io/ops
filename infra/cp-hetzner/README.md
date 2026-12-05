@@ -80,7 +80,67 @@ read-only plan on 2026-12-04 read **2 to import, 0 to add, 2 to change, 0 to des
 false → true, `name`, `labels`). `hcloud_server.cp` reads no-op. After that apply the plan reads
 *No changes* again and the two import blocks can be dropped.
 
+**Until the first apply after alethialabs-io/harness#14:** `deploy-ssh.tf` adds the deploy SSH path
+over the tunnel. A read-only plan on 2026-12-05 (with the egress IPs already applied: the base plan
+read *No changes*) read **4 to add, 1 to change, 0 to destroy**: the Access service token, policy and
+application, the `ssh-deploy` CNAME, and the tunnel config changed in place to insert one ingress rule
+before the catch-all. The four existing ingress rules read unchanged.
+
 Nothing in this stack should show **destroy** or **replace**; if it does, stop and read why.
+
+## Deploy SSH over the tunnel (alethialabs-io/harness#14)
+
+The deploy workflows reach the box's sshd through the Cloudflare Tunnel, not through a public port.
+`deploy-ssh.tf` declares it:
+
+- an ingress rule on the existing tunnel: `ssh-deploy.<domain>` → `ssh://172.17.0.1:22`, the host's
+  sshd as seen from the `cloudflared` container (Docker's default bridge gateway);
+- a proxied CNAME `ssh-deploy` onto the tunnel;
+- an Access application on that hostname whose only policy is **Service Auth** for one service
+  token, `alethia-deploy-ssh`. No identity provider is offered, so a browser is refused.
+
+A runner gets a shell only with **both** the service token (Cloudflare refuses the stream without it)
+and the deploy SSH key (sshd refuses without it). The runner side is:
+
+```sh
+# cloudflared reads the token from these two variables; nothing goes on the command line.
+export TUNNEL_SERVICE_TOKEN_ID=… TUNNEL_SERVICE_TOKEN_SECRET=…
+ssh -i deploy_key -o ProxyCommand='cloudflared access ssh --hostname %h' root@ssh-deploy.alethialabs.io
+```
+
+### The vault keys
+
+After the apply, three keys are merged into `alethia/prod/env` (a merge into the existing JSON,
+never printed):
+
+| Key | From |
+|---|---|
+| `DEPLOY_SSH_TUNNEL_HOST` | `tofu output -raw deploy_ssh_hostname` |
+| `DEPLOY_SSH_ACCESS_CLIENT_ID` | `tofu output -raw deploy_ssh_access_client_id` |
+| `DEPLOY_SSH_ACCESS_CLIENT_SECRET` | `tofu output -raw deploy_ssh_access_client_secret` |
+
+The deploy workflows read them over the same OIDC vault role they already use, so no GitHub secret
+is added. When `DEPLOY_SSH_TUNNEL_HOST` is present they SSH over the tunnel; `DEPLOY_HOST` (the
+public address) stays in the vault as the direct-path fallback until public 22 is closed.
+
+### Checking the path
+
+From any machine with `cloudflared` and the token in the environment, without the SSH key:
+
+```sh
+ssh -o BatchMode=yes -o ProxyCommand='cloudflared access ssh --hostname %h' \
+  -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null root@ssh-deploy.alethialabs.io true
+# expect: "Permission denied (publickey)" — sshd answered through the tunnel.
+# Without the token cloudflared fails before any SSH banner: Access refused it.
+```
+
+### Rotating the token
+
+The token does not expire (`duration = "forever"`), on purpose: an unwatched expiry would stop every
+deploy once public 22 is closed. To rotate, taint and re-apply it
+(`tofu apply -replace=cloudflare_zero_trust_access_service_token.deploy_ssh` from a read plan), then
+merge the two new values into the vault. The policy follows the new token id in the same apply.
+Deploys between the apply and the vault write fail at the first ssh and change nothing on the box.
 
 ## Fixed egress addresses (#8662)
 
