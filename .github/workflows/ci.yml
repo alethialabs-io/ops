@@ -66,6 +66,7 @@ jobs:
           node-version: 22
       # Each self-test's EXIT CODE is the verdict; the output is the report.
       - run: bash scripts/ci/box-known-hosts.sh --self-test
+      - run: bash scripts/ci/lib-box.sh --self-test
       - run: bash scripts/ci/iac-changes.sh --self-test
       - run: bash scripts/ci/web-image-tags.sh --self-test
       - run: bash scripts/ci/hosted-image.sh --self-test

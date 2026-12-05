@@ -113,6 +113,11 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "cp" {
   account_id = var.cloudflare_account_id
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.cp.id
 
+  # The deploy SSH ingress rule below must never be live before the Access application that gates
+  # its hostname. Without this, an apply that fails half-way (it did on 2026-12-05: the service
+  # token create was refused) leaves the rule routing to sshd with no Access in front of it.
+  depends_on = [cloudflare_zero_trust_access_application.deploy_ssh]
+
   config {
     # Both the apex and www forward to Caddy, which stitches console + marketing +
     # docs + blog into the one origin.
