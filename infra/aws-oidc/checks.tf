@@ -157,6 +157,45 @@ check "deploy_reader_trust_uses_string_equals_and_aud" {
   }
 }
 
+# The check above reads the declared list; this one reads the RENDERED document, so a statement
+# added straight into deploy_reader_trust (bypassing local.deploy_reader_subs) cannot slip past it.
+check "deploy_reader_trust_names_only_declared_subjects" {
+  assert {
+    condition = alltrue([
+      for st in jsondecode(data.aws_iam_policy_document.deploy_reader_trust.json).Statement :
+      alltrue([for v in flatten([try(st.Condition.StringEquals["token.actions.githubusercontent.com:sub"], [])]) : contains(local.deploy_reader_subs, v)])
+    ])
+    error_message = "alethia-deploy-reader's trust names a subject outside ${jsonencode(local.deploy_reader_subs)} - add it to local.deploy_reader_subs so the exactness check above sees it."
+  }
+}
+
+# ── alethia-cp-deployer's trust: the same exactness bar as the reader (public #8068) ──
+# Since the ops subject gave it its OWN trust document (cp_deployer_trust), nothing asserted that
+# document's shape: local.cp_deployer_subs was defined and never read. This role WRITES prod tofu
+# state (hetzner/*, status/*) and the prod secret, so a relaxed subject here is worse than on the
+# reader. Each subject must be exact (no '*', a branch ref or an environment, never a tag or PR ref),
+# the document must match with StringEquals only, and it must name no subject outside the set.
+check "cp_deployer_trust_is_exact_and_unwildcarded" {
+  assert {
+    condition = alltrue(concat(
+      [for s in local.cp_deployer_subs : can(regex("^repo:[^:*]+/[^:*]+:(ref:refs/heads/[^:*]+|environment:[^:*]+)$", s))],
+      [for s in local.cp_deployer_subs : strcontains(data.aws_iam_policy_document.cp_deployer_trust.json, s)],
+      [
+        # Every sub the rendered document carries is one of the declared subjects, so a statement
+        # added outside local.cp_deployer_subs (or a second repo) fails here rather than at review.
+        alltrue([
+          for st in jsondecode(data.aws_iam_policy_document.cp_deployer_trust.json).Statement :
+          alltrue([for v in flatten([try(st.Condition.StringEquals["token.actions.githubusercontent.com:sub"], [])]) : contains(local.cp_deployer_subs, v)])
+        ]),
+        strcontains(data.aws_iam_policy_document.cp_deployer_trust.json, "sts.amazonaws.com"),
+        !strcontains(data.aws_iam_policy_document.cp_deployer_trust.json, "StringLike"),
+        !strcontains(data.aws_iam_policy_document.cp_deployer_trust.json, "*"),
+      ],
+    ))
+    error_message = "alethia-cp-deployer must trust exactly ${jsonencode(local.cp_deployer_subs)} - EXACT repo:<owner>/<repo>:ref:refs/heads/<branch> or :environment:<env> subjects, StringEquals with aud=sts.amazonaws.com, no '*' and no StringLike. It writes prod tofu state and the prod secret."
+  }
+}
+
 check "deploy_reader_trusts_the_cli_release_environment" {
   assert {
     condition = alltrue([
