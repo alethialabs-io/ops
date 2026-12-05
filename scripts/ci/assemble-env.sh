@@ -14,6 +14,8 @@
 #   $OUT_DIR/env.deploy   the .env (umask 077). The web image-tag lines are applied afterwards by
 #                         scripts/ci/web-image-tags.sh, on the runner, not on the box.
 #   $OUT_DIR/box-host     DEPLOY_HOST (not a secret)
+#   $OUT_DIR/box-tunnel-host   DEPLOY_SSH_TUNNEL_HOST, or empty (not a secret)
+#   $OUT_DIR/box-tunnel-token  DEPLOY_SSH_ACCESS_CLIENT_ID and _SECRET, one per line (0600)
 #   $OUT_DIR/app-url      PUBLIC_APP_URL or its default (not a secret)
 #   ~/.ssh/deploy_key     DEPLOY_SSH_PRIVATE_KEY (0600), as the public deploy wrote it
 #
@@ -124,6 +126,10 @@ chmod 600 ~/.ssh/deploy_key
 [ -s ~/.ssh/deploy_key ] || { echo "::error::DEPLOY_SSH_PRIVATE_KEY is not in $ASM_SECRET_ID."; exit 1; }
 # Not secrets: the host and the public URL, for the box helpers and the served-URL poll.
 printf '%s\n' "$HOST" > "$OUT_DIR/box-host"
+# The tunnel route to the box (lib-box.sh): its hostname (not a secret, may be empty) and the
+# Access service token (0600, inside the 0700 OUT_DIR, like env.deploy).
+printf '%s\n' "$(val DEPLOY_SSH_TUNNEL_HOST)" > "$OUT_DIR/box-tunnel-host"
+( umask 077; printf '%s\n%s\n' "$(val DEPLOY_SSH_ACCESS_CLIENT_ID)" "$(val DEPLOY_SSH_ACCESS_CLIENT_SECRET)" > "$OUT_DIR/box-tunnel-token" )
 printf '%s\n' "$APP_URL" > "$OUT_DIR/app-url"
 
 # Assemble .env on the runner. Internal service URLs (Postgres/SeaweedFS) come from the compose

@@ -79,6 +79,8 @@ jobs:
       ASM_SECRET_ID: alethia/prod/env
       ASM_REGION: eu-central-1
       PROD_BOX_SSH_HOST_KEY: ${{ vars.PROD_BOX_SSH_HOST_KEY }}
+      # The ssh route (scripts/ci/lib-box.sh): empty = the tunnel when the vault has it, else direct.
+      DEPLOY_SSH_TRANSPORT: ${{ vars.DEPLOY_SSH_TRANSPORT }}
     steps:
       - name: Working directories (job env cannot read the runner context)
         run: |

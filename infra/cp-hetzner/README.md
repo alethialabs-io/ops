@@ -80,11 +80,15 @@ read-only plan on 2026-12-04 read **2 to import, 0 to add, 2 to change, 0 to des
 false → true, `name`, `labels`). `hcloud_server.cp` reads no-op. After that apply the plan reads
 *No changes* again and the two import blocks can be dropped.
 
-**Until the first apply after alethialabs-io/harness#14:** `deploy-ssh.tf` adds the deploy SSH path
-over the tunnel. A read-only plan on 2026-12-05 (with the egress IPs already applied: the base plan
-read *No changes*) read **4 to add, 1 to change, 0 to destroy**: the Access service token, policy and
-application, the `ssh-deploy` CNAME, and the tunnel config changed in place to insert one ingress rule
-before the catch-all. The four existing ingress rules read unchanged.
+**Until the deploy SSH apply completes (alethialabs-io/harness#14):** the first apply on 2026-12-05
+(ops#40) created the `ssh-deploy` CNAME and changed the tunnel config, then failed creating the
+Access service token: the stack's Cloudflare token had no *Access: Service Tokens* write
+permission (`1010 auth.forbidden`). The ingress rule was then pointed at `http_status:404` by a
+targeted apply (`-target=cloudflare_zero_trust_tunnel_cloudflared_config.cp
+-var deploy_ssh_origin=http_status:404`), so nothing answers on the hostname. Once the token has
+that permission, a plan reads **3 to add, 1 to change, 0 to destroy**: the service token, policy and
+application, then the tunnel config's `ssh-deploy` rule `http_status:404` → `ssh://172.17.0.1:22`.
+The tunnel config `depends_on` the Access application, so the rule cannot go live ungated again.
 
 Nothing in this stack should show **destroy** or **replace**; if it does, stop and read why.
 
