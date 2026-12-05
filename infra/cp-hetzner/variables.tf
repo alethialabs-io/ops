@@ -98,3 +98,14 @@ variable "environment" {
     error_message = "environment must be Dev, Stage, or Prod."
   }
 }
+
+# What the tunnel forwards the SSH stream to. cloudflared is a compose service on the box, so it
+# reaches the HOST through Docker's default bridge gateway: 172.17.0.1 (daemon.json sets only
+# data-root, so the default bridge address is unchanged). sshd listens on every address; the
+# Hetzner firewall filters only the public interface, so closing public 22 does not touch this
+# path.
+variable "deploy_ssh_origin" {
+  description = "Service the tunnel forwards deploy SSH to, as seen from the cloudflared container."
+  type        = string
+  default     = "ssh://172.17.0.1:22"
+}
