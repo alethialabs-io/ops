@@ -124,6 +124,7 @@ Nothing here is a secret. Secrets stay in the AWS vault `alethia/prod/env`, read
 | `production` | environment | Restricted to `main` by a deployment branch policy. No secrets. |
 | `DEPLOY_READER_ROLE_ARN` | variable | The `alethia-deploy-reader` role. Its trust must name `repo:alethialabs-io/ops:environment:production` first (public #8068). |
 | `PROD_BOX_SSH_HOST_KEY` | variable | The box's known_hosts line(s), `<host> <type> <base64>`. Required: unset refuses. See [`scripts/ci/box-known-hosts.sh`](scripts/ci/box-known-hosts.sh) for how to capture it. |
+| `DEPLOY_SSH_TRANSPORT` | variable, optional | The ssh route to the box ([`scripts/ci/lib-box.sh`](scripts/ci/lib-box.sh)). Empty: over the Cloudflare Tunnel when the vault holds `DEPLOY_SSH_TUNNEL_HOST` and its Access token, else direct to `DEPLOY_HOST`. `direct` forces the old route; `tunnel` refuses rather than falling back. Over the tunnel the same pinned host key is checked (`HostKeyAlias`). See [`infra/cp-hetzner/README.md`](infra/cp-hetzner/README.md), "Deploy SSH over the tunnel". |
 | `OPS_DEPLOY_ARMED` | variable | `true` arms `deploy.yml`. Set it for P4 only, by a person. |
 | `BACKUP_S3_BUCKET`, `BACKUP_S3_SSE_KMS_KEY_ID`, `BACKUP_AGE_RECIPIENTS` | variables | For `backup-box-setup.yml` (outputs of `infra/backup-account`). |
 | `PUBLIC_APP_URL` | variable, optional | The smoke's base URL. Default `https://alethialabs.io`. |
@@ -140,7 +141,7 @@ All in `scripts/ci/`. Each that has logic has a `--self-test` that CI runs.
 | `fetch-web-tags.sh`, `web-image-tags.sh` | Read `alethialabs-io/web`'s admin/marketing/blog tags from the box and apply them to the `.env`. |
 | `build-bundle.sh` | Public `docker-compose.yml` at the sha plus this repo's overlays. |
 | `check-images.sh` | Every image the stack pulls exists at the sha. |
-| `box-known-hosts.sh`, `lib-box.sh` | The pinned-host-key ssh door to the box. |
+| `box-known-hosts.sh`, `lib-box.sh` | The pinned-host-key ssh door to the box, over the tunnel or direct. |
 | `deploy-roll.sh` | The real roll. Called only by `deploy.yml`. |
 | `deploy-dry-run.sh`, `env-digest.sh` | The dry run, and the value-free `.env` comparison. |
 | `render-check.sh` | The compose render CI runs. |
