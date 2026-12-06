@@ -83,10 +83,10 @@ false → true, `name`, `labels`). `hcloud_server.cp` reads no-op. After that ap
 The deploy SSH apply (alethialabs-io/harness#14) completed on 2026-12-05: 3 added, 1 changed, and a
 follow-up plan read *No changes*.
 
-**Until the first apply after the public-22 close (alethialabs-io/harness#14):** a plan reads **0 to
-add, 1 to change, 0 to destroy**: `hcloud_firewall.web`, updated in place, its one inbound rule
-(tcp/22 from `0.0.0.0/0` and `::/0`) removed. `hcloud_firewall_attachment.cp` and `hcloud_server.cp`
-read no-op. After that apply the plan reads *No changes* again.
+The public-22 close (alethialabs-io/harness#14) was applied on 2026-12-06 from this branch: the
+plan read **0 to add, 1 to change, 0 to destroy** (`hcloud_firewall.web`, its inbound rule removed).
+Because of the provider bug described under "Break-glass", the rule was then cleared through the
+API's `set_rules` action. The plan after that read *No changes*.
 
 Nothing in this stack should show **destroy** or **replace**; if it does, stop and read why.
 
@@ -219,6 +219,21 @@ Close it the same way as soon as you are done; the rule must not outlive the inc
 tofu plan -out=tfplan -target=hcloud_firewall.web                 # the default, []: 1 to change, the rule removed
 tofu apply tfplan
 tofu plan                                                         # then a full plan: No changes
+```
+
+**Check that the rule is really gone; tofu can say it removed it when it did not.** The hcloud
+provider (1.71.0) does not send an update that takes a firewall down to **zero** rules
+([terraform-provider-hcloud#1482](https://github.com/hetznercloud/terraform-provider-hcloud/issues/1482),
+fix pending in #1566): the apply reports `1 changed` and writes `rule = []` to state, but the rule
+stays live, and the next plan shows the same change again. That is exactly what happened on
+2026-12-06. Until the provider is fixed, clear the rules with the API's `set_rules` action, under
+`pnpm creds prod-env` so the token stays in the child's environment:
+
+```sh
+curl -fsS -X POST -H "Authorization: Bearer $HCLOUD_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"rules":[]}' https://api.hetzner.cloud/v1/firewalls/11245052/actions/set_rules
+hcloud --context alethia-console-prod firewall describe alethia-cp   # expect: Rules: No rules
+tofu plan                                                            # expect: No changes
 ```
 
 `-target` is for exactly this: an incident-sized change to one resource. Do not use it for anything
