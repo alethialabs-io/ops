@@ -58,7 +58,8 @@ rather than shipping a default.
 Cloudflare edge (TLS, DDoS, WAF)
   │  proxied CNAME  alethialabs.io → <tunnel-id>.cfargotunnel.com
   ▼
-cloudflared (compose service, OUTBOUND only — box firewall allows SSH only)
+cloudflared (compose service, OUTBOUND only — box firewall admits nothing inbound;
+             deploy SSH also arrives through the tunnel, ssh-deploy.<domain>)
   │  http://caddy:80
   ▼
 caddy  ──►  console (catch-all) · marketing (root paths) · /docs · /news (+ /blog → 308)

@@ -20,17 +20,26 @@ resource "hcloud_ssh_key" "deploy" {
   public_key = var.ssh_public_key
 }
 
-# SSH-only ingress. The control plane is fronted by a Cloudflare Tunnel
-# (cloudflared dials OUT to Cloudflare's edge), so 80/443 stay closed — there is
-# no public origin to reach. Harden further by restricting ssh_allowed_cidrs.
+# NO public ingress (alethialabs-io/harness#14). Everything that reaches this box arrives through
+# the Cloudflare Tunnel, which cloudflared opens OUTWARD to Cloudflare's edge: the web on the apex
+# hostnames, and deploy SSH on ssh-deploy.<domain> behind its Access service token (deploy-ssh.tf).
+# A Hetzner firewall with no inbound rule drops every inbound packet on the public interface; with
+# no outbound rule it leaves egress open, and it is stateful, so the tunnel's own return traffic is
+# admitted. The tunnel forwards SSH to 172.17.0.1, the Docker bridge, which this firewall never sees.
+#
+# A rule exists only while ssh_allowed_cidrs is non-empty: the break-glass path, one /32 or /128 at
+# a time, applied by a targeted plan and removed the same way (README.md, "Break-glass").
 resource "hcloud_firewall" "web" {
   name = "alethia-cp"
 
-  rule {
-    direction  = "in"
-    protocol   = "tcp"
-    port       = "22"
-    source_ips = var.ssh_allowed_cidrs
+  dynamic "rule" {
+    for_each = length(var.ssh_allowed_cidrs) > 0 ? [var.ssh_allowed_cidrs] : []
+    content {
+      direction  = "in"
+      protocol   = "tcp"
+      port       = "22"
+      source_ips = rule.value
+    }
   }
 }
 
@@ -86,7 +95,7 @@ resource "hcloud_volume_attachment" "data" {
   automount = true
 }
 
-# Actually enforce the SSH-only firewall on the box.
+# Actually enforce the firewall (no public ingress) on the box.
 resource "hcloud_firewall_attachment" "cp" {
   firewall_id = hcloud_firewall.web.id
   server_ids  = [hcloud_server.cp.id]

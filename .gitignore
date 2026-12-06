@@ -5,3 +5,4 @@ node_modules/
 tfplan
 *.tfplan
 go.work
+tfplan*

@@ -38,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - run: shellcheck --version
-      - run: shellcheck -x scripts/ci/*.sh deploy/prod/backup/*.sh deploy/prod/backup/ops/*.sh
+      - run: shellcheck -x scripts/ci/*.sh deploy/prod/backup/*.sh deploy/prod/backup/ops/*.sh deploy/prod/ssh/*.sh
 
   actionlint:
     name: actionlint
@@ -77,6 +77,7 @@ jobs:
       - run: bash deploy/prod/backup/backup.sh --self-test
       - run: bash deploy/prod/backup/ops/setup-box.sh --self-test
       - run: bash deploy/prod/backup/ops/generate-age-identities.sh --self-test
+      - run: bash deploy/prod/ssh/harden-sshd.sh --self-test
       # The workflows that may touch production must stay workflow_dispatch-only (no repository_dispatch:
       # it would need Contents: write here, design 2026-12-03 §2),
       # and nothing in this repo may fall back to trusting a host key on first use.
@@ -84,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           bad=0
-          for wf in .github/workflows/deploy.yml .github/workflows/deploy-dry-run.yml .github/workflows/backup-box-setup.yml; do
+          for wf in .github/workflows/deploy.yml .github/workflows/deploy-dry-run.yml .github/workflows/backup-box-setup.yml .github/workflows/box-sshd-hardening.yml; do
             # The triggers, read as the 2-space keys under a top-level `on:` MAPPING. Any other
             # spelling of `on` (inline list, scalar) yields nothing here and is refused, not passed.
             triggers="$(awk '/^on:[[:space:]]*$/{f=1;next} f&&/^[^[:space:]#]/{f=0} f&&/^  [a-z_]+:/{sub(/:.*/,"");gsub(/ /,"");print}' "$wf" | sort -u | tr '\n' ' ')"

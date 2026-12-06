@@ -69,6 +69,7 @@ The compose project is `name: alethia`, so the volumes stay `alethia_*` whicheve
 | [`deploy.yml`](.github/workflows/deploy.yml) | `workflow_dispatch` only (alethialabs-io/hosted's deploy job, or a person) | Yes, but **only when `OPS_DEPLOY_ARMED=true`**. Unset today. |
 | [`deploy-dry-run.yml`](.github/workflows/deploy-dry-run.yml) | `workflow_dispatch` only | Reads only: three web image-tag files and per-key digests of the live `.env`. Writes nothing. |
 | [`backup-box-setup.yml`](.github/workflows/backup-box-setup.yml) | `workflow_dispatch` only | Yes (`mode=apply` installs the backup units). Works only after P4 has put the bundle on the box. |
+| [`box-sshd-hardening.yml`](.github/workflows/box-sshd-hardening.yml) | `workflow_dispatch` only | Yes (`mode=apply` writes an sshd drop-in that turns password and keyboard-interactive auth off, and reloads sshd). Over the tunnel only. See [`infra/cp-hetzner/README.md`](infra/cp-hetzner/README.md), "sshd". |
 
 CI fails if any of the last three gains a `push`, `schedule` or `pull_request` trigger, or if
 anything in the repo falls back to accepting a host key on first use.
@@ -124,7 +125,7 @@ Nothing here is a secret. Secrets stay in the AWS vault `alethia/prod/env`, read
 | `production` | environment | Restricted to `main` by a deployment branch policy. No secrets. |
 | `DEPLOY_READER_ROLE_ARN` | variable | The `alethia-deploy-reader` role. Its trust must name `repo:alethialabs-io/ops:environment:production` first (public #8068). |
 | `PROD_BOX_SSH_HOST_KEY` | variable | The box's known_hosts line(s), `<host> <type> <base64>`. Required: unset refuses. See [`scripts/ci/box-known-hosts.sh`](scripts/ci/box-known-hosts.sh) for how to capture it. |
-| `DEPLOY_SSH_TRANSPORT` | variable, optional | The ssh route to the box ([`scripts/ci/lib-box.sh`](scripts/ci/lib-box.sh)). Empty: over the Cloudflare Tunnel when the vault holds `DEPLOY_SSH_TUNNEL_HOST` and its Access token, else direct to `DEPLOY_HOST`. `direct` forces the old route; `tunnel` refuses rather than falling back. Over the tunnel the same pinned host key is checked (`HostKeyAlias`). See [`infra/cp-hetzner/README.md`](infra/cp-hetzner/README.md), "Deploy SSH over the tunnel". |
+| `DEPLOY_SSH_TRANSPORT` | variable, optional | The ssh route to the box ([`scripts/ci/lib-box.sh`](scripts/ci/lib-box.sh)). Empty: over the Cloudflare Tunnel when the vault holds `DEPLOY_SSH_TUNNEL_HOST` and its Access token, else direct to `DEPLOY_HOST`. `direct` forces the old route, which now times out: public 22 is closed (alethialabs-io/harness#14); `tunnel` refuses rather than falling back. Over the tunnel the same pinned host key is checked (`HostKeyAlias`). See [`infra/cp-hetzner/README.md`](infra/cp-hetzner/README.md), "Deploy SSH over the tunnel". |
 | `OPS_DEPLOY_ARMED` | variable | `true` arms `deploy.yml`. Set it for P4 only, by a person. |
 | `BACKUP_S3_BUCKET`, `BACKUP_S3_SSE_KMS_KEY_ID`, `BACKUP_AGE_RECIPIENTS` | variables | For `backup-box-setup.yml` (outputs of `infra/backup-account`). |
 | `PUBLIC_APP_URL` | variable, optional | The smoke's base URL. Default `https://alethialabs.io`. |

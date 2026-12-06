@@ -66,21 +66,25 @@ variable "data_volume_size" {
 }
 
 variable "ssh_allowed_cidrs" {
-  # Open by DECISION, recorded in infra/tfvars-safety-baseline.json (#3292 point 2) rather than
-  # deferred. SSH from a GitHub-hosted runner is a live, required path into this box, not a
-  # hypothetical one: deploy-console.yml SSHes to `root@$DEPLOY_HOST` (:1052, :1059, :1173) and
-  # DEPLOY_HOST is this server's IP, kept in Secrets Manager (README, "Applying", step 5). Runner
-  # egress ranges are published but large and they move, so pinning them breaks the only path
-  # console code has to production on a day nobody changed anything.
+  # EMPTY by default, and so no inbound rule at all (alethialabs-io/harness#14). Until 2026-12-06 this
+  # was ["0.0.0.0/0", "::/0"], open by decision (#3292 point 2), because the deploy workflows SSHed to
+  # DEPLOY_HOST from GitHub-hosted runners. They now reach sshd through the Cloudflare Tunnel
+  # (deploy-ssh.tf), so nothing needs public 22.
   #
-  # "Key-only auth" is the usual next sentence, so: nothing in this repo enforces it. No cloud-init
-  # here writes an sshd_config or sets PasswordAuthentication, and no test asserts it — it holds
-  # because the image ships with no root password. It is an inherited property and a mitigation,
-  # not the control this variable is named after. A bastion/Tailscale hop would be narrower AND
-  # enforced; that is the harden-later path.
-  description = "CIDRs allowed to reach SSH (22)."
+  # Non-empty only for break-glass, by a targeted plan (README.md, "Break-glass"): one or a few
+  # SINGLE addresses, never a range. The validation refuses anything wider than a /32 or /128, so
+  # the old world-open value cannot come back by a typo or a stale tfvars file.
+  description = "Single addresses (/32 or /128) allowed to reach SSH (22) on the public interface. Empty in normal operation."
   type        = list(string)
-  default     = ["0.0.0.0/0", "::/0"]
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for c in var.ssh_allowed_cidrs :
+      can(cidrhost(c, 0)) && (strcontains(c, ".") ? endswith(c, "/32") : endswith(c, "/128"))
+    ])
+    error_message = "ssh_allowed_cidrs takes single addresses only: an IPv4 /32 or an IPv6 /128 (break-glass, README.md)."
+  }
 }
 
 variable "repo_url" {
@@ -102,7 +106,7 @@ variable "environment" {
 # What the tunnel forwards the SSH stream to. cloudflared is a compose service on the box, so it
 # reaches the HOST through Docker's default bridge gateway: 172.17.0.1 (daemon.json sets only
 # data-root, so the default bridge address is unchanged). sshd listens on every address; the
-# Hetzner firewall filters only the public interface, so closing public 22 does not touch this
+# Hetzner firewall filters only the public interface, so the closed public 22 does not touch this
 # path.
 variable "deploy_ssh_origin" {
   description = "Service the tunnel forwards deploy SSH to, as seen from the cloudflared container."

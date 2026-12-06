@@ -80,15 +80,13 @@ read-only plan on 2026-12-04 read **2 to import, 0 to add, 2 to change, 0 to des
 false → true, `name`, `labels`). `hcloud_server.cp` reads no-op. After that apply the plan reads
 *No changes* again and the two import blocks can be dropped.
 
-**Until the deploy SSH apply completes (alethialabs-io/harness#14):** the first apply on 2026-12-05
-(ops#40) created the `ssh-deploy` CNAME and changed the tunnel config, then failed creating the
-Access service token: the stack's Cloudflare token had no *Access: Service Tokens* write
-permission (`1010 auth.forbidden`). The ingress rule was then pointed at `http_status:404` by a
-targeted apply (`-target=cloudflare_zero_trust_tunnel_cloudflared_config.cp
--var deploy_ssh_origin=http_status:404`), so nothing answers on the hostname. Once the token has
-that permission, a plan reads **3 to add, 1 to change, 0 to destroy**: the service token, policy and
-application, then the tunnel config's `ssh-deploy` rule `http_status:404` → `ssh://172.17.0.1:22`.
-The tunnel config `depends_on` the Access application, so the rule cannot go live ungated again.
+The deploy SSH apply (alethialabs-io/harness#14) completed on 2026-12-05: 3 added, 1 changed, and a
+follow-up plan read *No changes*.
+
+**Until the first apply after the public-22 close (alethialabs-io/harness#14):** a plan reads **0 to
+add, 1 to change, 0 to destroy**: `hcloud_firewall.web`, updated in place, its one inbound rule
+(tcp/22 from `0.0.0.0/0` and `::/0`) removed. `hcloud_firewall_attachment.cp` and `hcloud_server.cp`
+read no-op. After that apply the plan reads *No changes* again.
 
 Nothing in this stack should show **destroy** or **replace**; if it does, stop and read why.
 
@@ -124,8 +122,9 @@ never printed):
 | `DEPLOY_SSH_ACCESS_CLIENT_SECRET` | `tofu output -raw deploy_ssh_access_client_secret` |
 
 The deploy workflows read them over the same OIDC vault role they already use, so no GitHub secret
-is added. When `DEPLOY_SSH_TUNNEL_HOST` is present they SSH over the tunnel; `DEPLOY_HOST` (the
-public address) stays in the vault as the direct-path fallback until public 22 is closed.
+is added. When `DEPLOY_SSH_TUNNEL_HOST` is present they SSH over the tunnel. `DEPLOY_HOST` (the
+public address) stays in the vault, because the pinned host key is keyed on it (`HostKeyAlias`), but
+it is no longer a route: public 22 is closed (below), so `DEPLOY_SSH_TRANSPORT=direct` now times out.
 
 ### Checking the path
 
@@ -145,6 +144,90 @@ deploy once public 22 is closed. To rotate, taint and re-apply it
 (`tofu apply -replace=cloudflare_zero_trust_access_service_token.deploy_ssh` from a read plan), then
 merge the two new values into the vault. The policy follows the new token id in the same apply.
 Deploys between the apply and the vault write fail at the first ssh and change nothing on the box.
+
+### No public ingress (alethialabs-io/harness#14)
+
+Since 2026-12-06 the box's Hetzner firewall (`hcloud_firewall.web`, `alethia-cp`) has **no inbound
+rule**. A Hetzner firewall with no inbound rule drops every inbound packet on the public interface,
+IPv4 and IPv6; with no outbound rule it leaves egress open, and it is stateful. Nothing needs an
+inbound port:
+
+| Path | How it reaches the box |
+|---|---|
+| Web (`alethialabs.io`, `www`, `admin`, `get`) | Cloudflare edge → the tunnel → `cloudflared` → Caddy. `cloudflared` dials **out** (7844, QUIC or HTTP/2). |
+| Deploy SSH (the ops deploy, the public Deploy Console, operator workflows) | `cloudflared access ssh` + the Access service token → `ssh-deploy.<domain>` → the tunnel → `172.17.0.1:22`, the Docker bridge, which the firewall never sees. |
+| Image pulls, git, apt, backups to S3 | Outbound. |
+
+`ssh_allowed_cidrs` now defaults to `[]`, and the firewall's rule exists only while it is non-empty.
+Its validation accepts single addresses only (an IPv4 `/32` or IPv6 `/128`), so the old world-open
+value cannot return by accident.
+
+Check it from any machine outside Hetzner:
+
+```sh
+nc -zv -w5 91.99.15.217 22            # expect a timeout: the packet is dropped, not refused
+curl -fsS -o /dev/null -w '%{http_code}\n' https://alethialabs.io/   # expect 200
+```
+
+### sshd: password and keyboard-interactive auth off
+
+Key-only SSH used to be inherited from the image (no root password), not enforced. It is now a file:
+`/etc/ssh/sshd_config.d/00-alethia-hardening.conf` with `PasswordAuthentication no` and
+`KbdInteractiveAuthentication no`, read before the image's `50-cloud-init.conf` so its values win.
+
+It is **not** in cloud-init: the server's `user_data` is force-new, and `prevent_destroy` makes that
+plan fail ("Delete protection"). It is delivered to the running box by
+[`deploy/prod/ssh/harden-sshd.sh`](../../deploy/prod/ssh/harden-sshd.sh), sent over the tunnel by the
+dispatch-only workflow [`box-sshd-hardening.yml`](../../.github/workflows/box-sshd-hardening.yml)
+(`status`, `dry-run`, `apply`). Apply validates with `sshd -t`, puts the previous state back if that
+fails, reloads sshd (open sessions stay up) and ends `RESULT: PASS` only if `sshd -T` reads both
+values as `no`. Re-running it changes nothing. Run it again after anything that rewrites
+`/etc/ssh` (a rebuild, a restore from a Hetzner backup).
+
+### Break-glass: reaching the box when the tunnel is down
+
+Neither path needs SSH from the public internet to start. Each is a Hetzner API or console action.
+Use them in this order.
+
+**1. The Hetzner Cloud console (web VNC).** <https://console.hetzner.cloud/> → the project that holds
+`alethia-cp` (the hcloud CLI context `alethia-console-prod`) → **Servers** → `alethia-cp` → the
+**Console** button (`>_`, top right). This is the server's virtual screen, over HTTPS to Hetzner; the
+firewall does not apply to it. Root has no password, so set one first: **Rescue** tab → **Reset root
+password** (or `hcloud --context alethia-console-prod server reset-password alethia-cp`; it needs the
+QEMU guest agent inside the server; if the reset fails, boot the **Rescue** system instead, which
+reboots the box, so the site is down until it boots normally again). The password works only on this
+console: sshd refuses passwords (above). When you are done, lock it again on the console: `passwd -l root`.
+
+Typical first checks there: `docker ps` (is `cloudflared` running?), `docker logs --tail 50
+alethia-cloudflared-1`, `journalctl -u docker --since -1h`.
+
+**2. A temporary SSH rule for ONE address, by a targeted plan.** Only when the console is not
+enough (for example, to copy files off with `scp`). From this directory, under the same credentials
+as "Applying" (state backed up first):
+
+```sh
+MYIP="$(curl -fsS https://ipv4.icanhazip.com)"                    # your current public address
+tofu plan -out=tfplan -target=hcloud_firewall.web -var "ssh_allowed_cidrs=[\"$MYIP/32\"]"
+# read it: exactly 1 to change (hcloud_firewall.web: one rule added, tcp/22 from $MYIP/32); nothing else
+tofu apply tfplan
+ssh -i <deploy key> root@91.99.15.217                            # the box still accepts only the deploy key
+```
+
+Close it the same way as soon as you are done; the rule must not outlive the incident:
+
+```sh
+tofu plan -out=tfplan -target=hcloud_firewall.web                 # the default, []: 1 to change, the rule removed
+tofu apply tfplan
+tofu plan                                                         # then a full plan: No changes
+```
+
+`-target` is for exactly this: an incident-sized change to one resource. Do not use it for anything
+else here, and always finish with the full plan. The deploy key is in the vault
+(`DEPLOY_SSH_PRIVATE_KEY` in `alethia/prod/env`); put it in a 0600 file through
+`pnpm creds prod-env`, never on the screen, and delete it after.
+
+**What each path does not need:** the console needs a Hetzner login; the targeted plan needs the
+Hetzner token and the state, both from "Applying". Neither depends on the tunnel or on Cloudflare.
 
 ## Fixed egress addresses (#8662)
 

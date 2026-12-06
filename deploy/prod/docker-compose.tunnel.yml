@@ -7,7 +7,7 @@
 #
 # vs the plain prod overlay (direct DNS + Caddy Let's Encrypt on public 80/443), this
 # fronts the origin with a Cloudflare Tunnel: `cloudflared` dials Cloudflare's edge
-# OUTBOUND (no inbound ports — the box firewall only allows SSH), TLS terminates at the
+# OUTBOUND (no inbound ports — the box firewall admits nothing inbound), TLS terminates at the
 # edge, Caddy becomes a plain-HTTP internal router (Caddyfile.tunnel, no ACME), and the
 # marketing zone is turned on. TUNNEL_TOKEN comes from `tofu output -raw tunnel_token`
 # (infra/cp-hetzner) and is delivered in the ALETHIA_DOTENV secret.
@@ -28,7 +28,7 @@ services:
 
   # Cloudflare terminates TLS, so Caddy is a plain-:80 internal router. Swap in the
   # tunnel Caddyfile (no ACME) and drop the public port publishing — unused behind the
-  # tunnel, and the Hetzner firewall blocks 80/443 anyway.
+  # tunnel, and the Hetzner firewall blocks every inbound port anyway.
   caddy:
     ports: !reset []
     volumes: !override
