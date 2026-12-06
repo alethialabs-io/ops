@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Static validation for infra/cp-hetzner: the hosted production control-plane box (Hetzner server,
+# data volume, firewall, Primary IPs) and its Cloudflare tunnel, DNS and Access. Moved here from the
+# public repo (alethialabs-io/alethialabs#7971 and alethialabs-io/alethialabs#8070) with the SAME state
+# (alethia-tofu-state-270587882865 · hetzner/terraform.tfstate).
+#
+# Credential-free by design, like every other infra-*.yml here: there is deliberately NO apply job
+# and no `id-token` permission. The public copy applied with `tofu apply -auto-approve` on every push
+# to main, against a plan nobody read. Here the stack is APPLIED BY HAND, from a reviewed plan:
+# `tofu plan -out=tfplan`, read it, `tofu apply tfplan` (infra/cp-hetzner/README.md, "Applying").
+# The vault write-back the public apply job did (DEPLOY_HOST, TUNNEL_TOKEN) is a step of that runbook.
+
+name: Infra - CP Hetzner
+
+# Called by ci.yml (job `infra-cp-hetzner`), never on its own: `CI required` needs that leg, so a red
+# validation here keeps a PR out of the Mergify queue. ci.yml decides when it runs
+# (scripts/ci/iac-changes.sh: this stack's directory, its workflow file, or the shared IaC config)
+# and owns the concurrency group. A pull_request/push trigger here would add a second, unrequired
+# run — which is how ops#24 merged with a failing `tofu test`.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  TF_DIR: infra/cp-hetzner
+  TOFU_VERSION: "1.10.10"
+
+jobs:
+  validate:
+    name: Validate + IaC checks (no backend, no secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      - name: OpenTofu validate
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          tofu init -backend=false
+          tofu validate
+
+      - name: IaC checks (fmt + tflint + Trivy)
+        uses: ./.github/actions/iac-checks
+        with:
+          working-directory: ${{ env.TF_DIR }}

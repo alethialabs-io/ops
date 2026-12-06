@@ -1,0 +1,384 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# THE HOSTED PRODUCTION DEPLOY, from ops (#7971, design §2(a)). Builds nothing.
+#
+# The public repo builds and publishes `ghcr.io/alethialabs-io/<img>:<sha>` for every promoted commit.
+# alethialabs-io/hosted builds `console-hosted` FROM `console@<digest>` and, through its single-purpose
+# App "Alethia Deploy Trigger" (Actions: write on this repo only), dispatches THIS file (design
+# 2026-12-03 §3.1):
+#
+#   gh workflow run deploy.yml -R alethialabs-io/ops --ref main -f console_sha=<sha> \
+#     -f console_digest=<sha256:…> -f console_hosted_digest=<sha256:…> -f hosted_commit=<sha>
+#
+# `workflow_dispatch` only. The #7971 design's `repository_dispatch` is gone: it needs Contents: write
+# on this repo, which is also enough to push code here; `workflow_dispatch` needs Actions: write only.
+# A person rolls back the same way, with an earlier console_sha (and its digests, if it was hosted).
+#
+# BY DIGEST, AND IN SHADOW MODE. With console_hosted_digest, `app` runs
+# ghcr.io/alethialabs-io/console-hosted@<digest> and `migrate` stays the public console-migrate at
+# console_sha. Before anything reaches the box, `resolve` proves that the digest is readable, labelled
+# for console_sha (and hosted_commit), and built FROM console@<console_digest>
+# (scripts/ci/hosted-image.sh `verify`). console-hosted runs ONLY in shadow mode
+# (ALETHIA_HOSTED_SHADOW=1) until the repository variable HOSTED_CUTOVER_SIGNED_OFF is exactly `true`
+# (founder ruling 2026-12-03; the rule and its reason are in hosted-image.sh). With console_digest
+# alone, `app` runs the public console by that digest. With neither, by tag, exactly as before.
+#
+# This workflow then:
+#
+#   resolve         validates the inputs, checks <sha> is on public `main`, that every image the stack
+#                   pulls exists at <sha>, and the digests (above). No secrets, no box.
+#   deploy          (environment: production) OIDC into the read-only vault role, assembles .env on
+#                   the runner, applies web's image tags, ships the bundle (public docker-compose.yml
+#                   at <sha> + this repo's overlays) to /opt/alethia-hosted over a PINNED host key,
+#                   and rolls: pull, up, provenance, Caddy, cloudflared, served-URL poll.
+#   smoke           the 13-check post-deploy smoke, from a read-only checkout of the PUBLIC repo at
+#                   <sha>. It holds no key: Chromium never meets the box's key.
+#   report-failure  opens or updates an issue in THIS repo (scripts/deploy-failure-report.mjs).
+#
+# Rollback is a `workflow_dispatch` with an earlier sha. Migrations are forward-only, as before.
+#
+# ── ARMING ───────────────────────────────────────────────────────────────────────────────────────
+# This workflow DOES NOTHING until the repository variable OPS_DEPLOY_ARMED is exactly `true`. The
+# `resolve` job refuses first, so neither OIDC, the vault nor the box is reached. It is unset on
+# purpose: the first real roll from ops is cutover step 3 (#7971 P4), in a window the founder picks,
+# after the dry run (deploy-dry-run.yml) has shown identical .env digests. Until then the public
+# repo's Deploy Console remains the production deploy. Arming is a deliberate act by a person; the
+# undo is deleting the variable.
+#
+# Copied from alethialabs-io/alethialabs `.github/workflows/deploy-console.yml` (jobs `deploy`,
+# `smoke`, `report-failure`) at the commit in UPSTREAM.md, adapted as above.
+
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      console_sha:
+        description: "The PUBLIC commit to deploy (40 hex). Its images must already be published."
+        required: true
+        type: string
+      console_digest:
+        description: "Optional. sha256:<64 hex> of ghcr.io/alethialabs-io/console:<console_sha>; pins the console by digest (must be what the tag resolves to)."
+        required: false
+        type: string
+        default: ""
+      console_hosted_digest:
+        description: "Optional. sha256:<64 hex> of ghcr.io/alethialabs-io/console-hosted built FROM that console. Runs in shadow mode unless HOSTED_CUTOVER_SIGNED_OFF is exactly true."
+        required: false
+        type: string
+        default: ""
+      hosted_commit:
+        description: "Optional. The alethialabs-io/hosted commit (40 hex) that built console_hosted_digest; must equal the image's label."
+        required: false
+        type: string
+        default: ""
+      apps_built:
+        description: "Did the public publish job REBUILD the apps images at this sha? true makes the provenance check compare the running console to the sha. Becomes true by itself when the console digest is proven built from console_sha."
+        required: false
+        type: choice
+        default: "false"
+        options: ["false", "true"]
+
+# SERIALIZE deploys; never cancel one. A cancelled deploy is half-applied, which is strictly worse
+# than waiting (deploy-console.yml's reasoning, unchanged).
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve the inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read # reads the PRIVATE console-hosted package's manifest and labels
+    outputs:
+      sha: ${{ steps.inputs.outputs.sha }}
+      apps_build: ${{ steps.apps.outputs.apps_build }}
+      console_equivalence: ""
+      console_digest: ${{ steps.inputs.outputs.console_digest }}
+      console_hosted_digest: ${{ steps.inputs.outputs.console_hosted_digest }}
+      hosted_commit: ${{ steps.verify.outputs.hosted_commit }}
+      console_digest_verified: ${{ steps.verify.outputs.console_digest }}
+    steps:
+      - name: Refuse unless armed
+        env:
+          ARMED: ${{ vars.OPS_DEPLOY_ARMED }}
+        run: |
+          if [ "$ARMED" != true ]; then
+            echo "::error::OPS_DEPLOY_ARMED is not 'true': the ops deploy is not armed (#7971 P4). Production is still deployed by the public Deploy Console. Nothing was touched."
+            exit 1
+          fi
+
+      # Every input goes through env, never into the script text, and is validated before any job
+      # reads it. (The same rules again in hosted-image.sh, which the later steps run.)
+      - name: Validate the inputs
+        id: inputs
+        env:
+          SHA: ${{ inputs.console_sha }}
+          C_DIGEST: ${{ inputs.console_digest }}
+          H_DIGEST: ${{ inputs.console_hosted_digest }}
+          H_COMMIT: ${{ inputs.hosted_commit }}
+          APPS: ${{ inputs.apps_built }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::console_sha must be a full 40-hex commit of the public repo"; exit 1; }
+          [[ -z "$C_DIGEST" || "$C_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::console_digest must be sha256:<64 hex>"; exit 1; }
+          [[ -z "$H_DIGEST" || "$H_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::console_hosted_digest must be sha256:<64 hex>"; exit 1; }
+          [[ -z "$H_COMMIT" || "$H_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::hosted_commit must be a full 40-hex commit"; exit 1; }
+          case "$APPS" in true | false) ;; *) echo "::error::apps_built must be true or false"; exit 1 ;; esac
+          {
+            echo "sha=$SHA"
+            echo "console_digest=$C_DIGEST"
+            echo "console_hosted_digest=$H_DIGEST"
+          } >> "$GITHUB_OUTPUT"
+          echo "deploying public $SHA (console digest: ${C_DIGEST:-by tag}; console-hosted: ${H_DIGEST:-no})"
+
+      # Only commits that reached public `main` (promotions) may deploy, rollbacks included.
+      - name: The sha is on public main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.inputs.outputs.sha }}
+        run: |
+          set -euo pipefail
+          status="$(gh api "repos/alethialabs-io/alethialabs/compare/${SHA}...main" --jq .status)"
+          case "$status" in
+            ahead | identical) echo "✓ $SHA is on public main ($status)" ;;
+            *) echo "::error::$SHA is not on public main (compare status: $status)"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts/ci/check-images.sh
+            scripts/ci/hosted-image.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Every image the stack pulls exists at the sha
+        env:
+          SHA: ${{ steps.inputs.outputs.sha }}
+        run: bash scripts/ci/check-images.sh "$SHA"
+
+      # The dispatched digests are what they claim: console:<sha> resolves to console_digest, and
+      # console-hosted@<digest> is readable by this run (the package must grant alethialabs-io/ops
+      # read access), labelled for console_sha and hosted_commit, and built FROM that console.
+      - name: The console and console-hosted digests
+        id: verify
+        env:
+          CONSOLE_SHA: ${{ steps.inputs.outputs.sha }}
+          CONSOLE_DIGEST: ${{ steps.inputs.outputs.console_digest }}
+          HOSTED_DIGEST: ${{ steps.inputs.outputs.console_hosted_digest }}
+          HOSTED_COMMIT: ${{ inputs.hosted_commit }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/hosted-image.sh verify
+
+      # A console pinned by digest and PROVEN built from the sha (its ALETHIA_SOURCE_COMMIT) earns the
+      # strict provenance check on the box, whatever apps_built said.
+      - name: Apps built
+        id: apps
+        env:
+          APPS_INPUT: ${{ inputs.apps_built }}
+          PINNED: ${{ steps.inputs.outputs.console_digest != '' || steps.inputs.outputs.console_hosted_digest != '' }}
+          BUILT_FROM_SHA: ${{ steps.verify.outputs.console_built_from_sha }}
+        run: |
+          apps="$APPS_INPUT"
+          if [ "$PINNED" = true ] && [ "$BUILT_FROM_SHA" = true ]; then apps=true; fi
+          echo "apps_build=$apps" >> "$GITHUB_OUTPUT"
+          echo "apps built: $apps"
+
+  deploy:
+    needs: [resolve]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # the read-only vault role via GitHub OIDC; no stored secrets
+      packages: read # GHCR_PULL_TOKEN: the box pulls the private admin and console-hosted images with it
+    outputs:
+      marketing_image_tag: ${{ steps.roll.outputs.marketing_image_tag }}
+    env:
+      IMAGE_TAG: ${{ needs.resolve.outputs.sha }}
+      APPS_BUILT: ${{ needs.resolve.outputs.apps_build }}
+      # hosted-image.sh's contract (its CONSOLE_SHA defaults to IMAGE_TAG); validated by `resolve`.
+      CONSOLE_DIGEST: ${{ needs.resolve.outputs.console_digest }}
+      HOSTED_DIGEST: ${{ needs.resolve.outputs.console_hosted_digest }}
+      HOSTED_COMMIT: ${{ needs.resolve.outputs.hosted_commit }}
+      HOSTED_CUTOVER_SIGNED_OFF: ${{ vars.HOSTED_CUTOVER_SIGNED_OFF }}
+      ASM_SECRET_ID: alethia/prod/env
+      ASM_REGION: eu-central-1
+      PROD_BOX_SSH_HOST_KEY: ${{ vars.PROD_BOX_SSH_HOST_KEY }}
+      # The ssh route (scripts/ci/lib-box.sh): empty = the tunnel when the vault has it, else direct.
+      DEPLOY_SSH_TRANSPORT: ${{ vars.DEPLOY_SSH_TRANSPORT }}
+    steps:
+      # The scripts and the overlays only, and no token left in .git/config in the job that holds the
+      # production host key.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts/ci
+            deploy/prod
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Read-only OIDC role alethia-deploy-reader. Its trust must name
+      # repo:alethialabs-io/ops:environment:production (public #8068) before this can assume it.
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.DEPLOY_READER_ROLE_ARN }}
+          aws-region: ${{ env.ASM_REGION }}
+
+      - name: The required list matches the deploy's own assertions
+        run: python3 scripts/ci/check-deploy-required-keys.py
+
+      - name: Every required key is present in the vault
+        run: |
+          set -euo pipefail
+          json="$(aws secretsmanager get-secret-value --secret-id "$ASM_SECRET_ID" --region "$ASM_REGION" --query SecretString --output text)"
+          missing=0
+          while read -r key; do
+            if [ -z "$(printf '%s' "$json" | jq -r --arg k "$key" '.[$k] // ""')" ]; then
+              echo "::error::$key is missing or empty in $ASM_SECRET_ID"
+              missing=$((missing + 1))
+            fi
+          done < <(grep -vE '^\s*(#|$)' deploy/prod/required-vault-keys.txt)
+          if [ "$missing" -gt 0 ]; then
+            echo "::error::$missing required vault key(s) missing — fix the vault, not this workflow."
+            exit 1
+          fi
+          echo "✓ every required key present"
+
+      - name: Assemble .env from the vault (on the runner)
+        env:
+          OUT_DIR: ${{ runner.temp }}/deploy
+        run: bash scripts/ci/assemble-env.sh
+
+      - name: Apply web's image tags (read from the box, tags only)
+        env:
+          OUT_DIR: ${{ runner.temp }}/deploy
+        run: |
+          bash scripts/ci/fetch-web-tags.sh
+          bash scripts/ci/check-images.sh "$IMAGE_TAG" "$OUT_DIR/env.deploy"
+
+      # The console image, and the SHADOW RULE: console-hosted runs with ALETHIA_HOSTED_SHADOW=1 unless
+      # HOSTED_CUTOVER_SIGNED_OFF is exactly `true`; any other combination refuses here.
+      - name: Pin the console by digest (console-hosted in shadow mode until the cutover is signed off)
+        env:
+          OUT_DIR: ${{ runner.temp }}/deploy
+        run: bash scripts/ci/hosted-image.sh apply "$OUT_DIR/env.deploy"
+
+      - name: Build the bundle and the release record
+        env:
+          OUT_DIR: ${{ runner.temp }}/deploy
+          # The record names the digest the tag resolved to even when the dispatch did not pin it.
+          CONSOLE_DIGEST: ${{ needs.resolve.outputs.console_digest_verified }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci/build-bundle.sh "$IMAGE_TAG" "$RUNNER_TEMP/bundle"
+          bash scripts/ci/hosted-image.sh record "$OUT_DIR/env.deploy" "$RUNNER_TEMP/bundle/RELEASE"
+
+      - name: Ship the bundle to /opt/alethia-hosted and roll
+        id: roll
+        env:
+          OUT_DIR: ${{ runner.temp }}/deploy
+          BUNDLE_DIR: ${{ runner.temp }}/bundle
+          GHCR_PULL_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/deploy-roll.sh
+
+      - name: Delete the .env, the SSH key and the bundle
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/deploy" "$RUNNER_TEMP/bundle" "$HOME/.ssh/deploy_key"
+
+  # DID THE DEPLOY ACTUALLY SERVE? Thirteen checks against the public hosts, run from the PUBLIC
+  # repo's smoke at the deployed sha (apps/console/scripts/e2e/post-deploy-smoke.ts is product e2e
+  # code and stays public). A separate job: it holds no key.
+  smoke:
+    name: Post-deploy smoke (the public URL, and the build it serves)
+    needs: [resolve, deploy]
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SMOKE_BASE_URL: ${{ vars.PUBLIC_APP_URL || 'https://alethialabs.io' }}
+      SMOKE_EXPECTED_SHA: ${{ needs.resolve.outputs.apps_build == 'true' && needs.resolve.outputs.sha || '' }}
+      SMOKE_EXPECTED_MARKETING_SHA: ${{ (needs.deploy.outputs.marketing_image_tag != '' && needs.deploy.outputs.marketing_image_tag != needs.resolve.outputs.sha) && needs.deploy.outputs.marketing_image_tag || (needs.resolve.outputs.apps_build == 'true' && needs.resolve.outputs.sha || '') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: alethialabs-io/alethialabs
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/ci/playwright-install.sh
+
+      # THE FLOOR: a suite that silently shrank and passed is the failure this catches.
+      - name: The smoke manifest still holds every check it is supposed to
+        run: |
+          set -euo pipefail
+          out="$(pnpm -C apps/console run smoke:prod -- --list)"
+          printf '%s\n' "$out"
+          printf '%s' "$out" | grep -qE '^post-deploy smoke — 13 checks:$' || {
+            echo "::error::the post-deploy smoke manifest is not 13 checks at this sha. If the public repo changed the number deliberately, move it here too."
+            exit 1
+          }
+
+      - name: Smoke the deployed site
+        id: smoke
+        run: pnpm -C apps/console run smoke:prod
+
+      - name: Upload the smoke report
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: post-deploy-smoke
+          path: apps/console/smoke-results/
+          if-no-files-found: error
+          retention-days: 14
+
+  # A red production deploy must never be discovered by someone happening to read a log.
+  # `failure() || cancelled()`, not `always()` (a clean skip is not a problem) and not bare
+  # `failure()` (a cancelled run must still report). Only once `resolve` produced a sha: a run that
+  # was refused before that (not armed, a malformed payload) never reached the vault or the box,
+  # and its red run is the whole report.
+  report-failure:
+    needs: [resolve, deploy, smoke]
+    if: ${{ (failure() || cancelled()) && github.ref == 'refs/heads/main' && needs.resolve.outputs.sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/deploy-failure-report.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Open or update the deploy-broken issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          SMOKE_RESULT: ${{ needs.smoke.result }}
+          APPS_BUILD: ${{ needs.resolve.outputs.apps_build }}
+          CONSOLE_EQUIVALENCE: ${{ needs.resolve.outputs.console_equivalence }}
+        run: node scripts/deploy-failure-report.mjs

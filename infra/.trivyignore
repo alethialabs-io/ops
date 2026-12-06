@@ -1,0 +1,68 @@
+# Trivy ignore file (referenced by .github/actions/iac-checks via TRIVY_IGNOREFILE).
+# Reviewed, deliberately-accepted misconfiguration findings. IDs only match the resources
+# they describe, so this is safe to share across all infra template scans.
+#
+# Azure customer-provisioning template — two network-restriction checks that cannot be
+# default-on without breaking provisioning: the alethia runner applies these from OUTSIDE
+# Azure (Hetzner fleet), so a default-Deny key-vault ACL or an IP-locked AKS API server
+# would block the runner's own data-plane / control-plane access. Left customer-configurable
+# per environment. (RBAC — AVD-AZU-0042 — IS genuinely fixed in the AKS module.)
+AVD-AZU-0013
+AVD-AZU-0041
+
+# connector-assets bucket is INTENTIONALLY public-read: it serves the CloudFormation
+# template + Cloud Shell setup scripts, and AWS CFN quick-create requires a public
+# S3-hosted URL. The public-access-block "should block public" checks and the CMK
+# encryption check are therefore by design (public, non-secret files). Also covers the
+# tofu-state bucket's AVD-AWS-0132: SSE-S3 (AES256) is the standard baseline for OpenTofu
+# state and the bucket is already access-controlled; a CMK on a bucket shared by every
+# stack is disproportionate. (Moved here from infra/.trivy.yaml's exclude:, which trivy
+# does not honor — .trivyignore/TRIVY_IGNOREFILE is the mechanism that actually works.)
+AVD-AWS-0086
+AVD-AWS-0087
+AVD-AWS-0091
+AVD-AWS-0093
+AVD-AWS-0094
+AVD-AWS-0132
+
+# cp-gcp control-plane box (infra/cp-gcp) INTENTIONALLY has a public IP. It is the single
+# ephemeral external IP the VM needs for EGRESS (image pulls, git clone, dialing the Cloudflare
+# Tunnel out) — inbound web is firewalled shut (ingress is tunnel-only) and inbound SSH is
+# IAP-gated (tcp/22 from 35.235.240.0/20 only). A Cloud NAT gateway would remove the IP but cost
+# ~10x for a single box, so the egress-only public IP is the cost-correct choice. This mirrors the
+# accepted cp-hetzner posture (its box also has a public IP; Trivy simply has no hcloud checks).
+AVD-GCP-0031
+
+# cp-aws control-plane box (infra/cp-aws) needs UNRESTRICTED EGRESS. The single box pulls container
+# images (GHCR + many CDN IPs), git-clones, and dials the Cloudflare Tunnel + SSM Session Manager out
+# — all to large, dynamic IP ranges that cannot be pinned to CIDRs without breaking updates/pulls.
+# Inbound is fully closed (the SG has NO ingress; web is tunnel-fronted, SSH is SSM), so the box is an
+# origin, not a pivot — egress-all is the accepted, cost-correct posture for a single self-contained VM.
+AVD-AWS-0104
+
+# infra/aws-oidc e2e-nightly role (BYOC A1.1). The `alethia-e2e-nightly` OIDC role provisions +
+# tears down a WHOLE ephemeral EKS estate (EKS/VPC/RDS/ElastiCache/ECR/IRSA/Karpenter/…) from
+# infra/templates/project/aws. A provisioning identity cannot be reduced to a narrow per-resource
+# action list without breaking on the next template change, so by DESIGN its identity policy uses
+# service-level wildcards (incl. s3:*) — AVD-AWS-0345. The blast radius is capped NOT by the allow
+# list but by three independent walls proven in checks.tf: a ref-bound OIDC trust, an un-removable
+# permissions boundary (region lock to a non-prod region + prod state-bucket/secret isolation + no
+# self-tamper / admin-attach / org access), and a monthly Budget. Accepted, reviewed.
+AVD-AWS-0345
+
+# infra/aws-oidc runner ECR repository (#3438) keeps MUTABLE tags — AVD-AWS-0031. Both publishers
+# re-point `:latest` at every release (release-runner.yml on a version, deploy-fleet-aws.yml on a
+# dev push), and IMMUTABLE rejects the second push of an existing tag — which would reintroduce
+# the exact failure this repository was created to end, with a different error string. What the
+# check is really protecting is a deployment pinned to a tag that later moves; the semver tags
+# release-please mints are each pushed once and never re-pointed, and the fleet's task definition
+# is what pins. Accepted, reviewed. (The CMK finding on the same resource, AVD-AWS-0033, is LOW and
+# below this scan's HIGH,CRITICAL gate — its rationale is in runner-ecr.tf: the contents are the
+# same bytes we publish publicly to ghcr.io.)
+AVD-AWS-0031
+
+# infra/aws-oidc e2e budget SNS topic (BYOC A1.1) is INTENTIONALLY unencrypted — AVD-AWS-0095.
+# AWS Budgets publishes cost alerts via budgets.amazonaws.com, which cannot publish to a customer
+# CMK-encrypted topic, and the AWS-managed alias/aws/sns key does not grant Budgets kms:GenerateDataKey
+# — either would silently DROP the alerts. The payload is a non-sensitive cost figure. Accepted.
+AVD-AWS-0095

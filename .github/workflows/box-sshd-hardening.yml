@@ -1,0 +1,133 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# sshd hardening on the production box (alethialabs-io/harness#14). Dispatch only.
+#
+# Runs deploy/prod/ssh/harden-sshd.sh on the box, sent over the ssh connection's stdin:
+#
+#   mode=status    the effective PasswordAuthentication / KbdInteractiveAuthentication; changes nothing
+#   mode=dry-run   what apply would change, and `sshd -t` on the two settings; changes nothing
+#   mode=apply     writes /etc/ssh/sshd_config.d/00-alethia-hardening.conf, `sshd -t`, reloads sshd,
+#                  re-reads the effective values; ends RESULT: PASS|FAIL. Idempotent: a re-run with
+#                  the file already current changes nothing and reloads nothing.
+#
+# WHY A WORKFLOW, NOT CLOUD-INIT: the server's user_data is force-new, and prevent_destroy +
+# rebuild_protection make a user_data change fail the plan rather than replace the box
+# (infra/cp-hetzner/README.md, "Delete protection"). So the drop-in is delivered to the running box.
+#
+# THE DOOR is the deploy's (scripts/ci/lib-box.sh): the `production` environment, the read-only
+# alethia-deploy-reader role over OIDC, DEPLOY_SSH_PRIVATE_KEY and the tunnel keys from the vault, the
+# host key pinned from PROD_BOX_SSH_HOST_KEY. The route is FORCED to the tunnel: public 22 is closed
+# (infra/cp-hetzner/main.tf), so a direct attempt could only time out.
+#
+# Reloading sshd does not drop established sessions, so it is safe beside a running deploy; it still
+# has its own non-cancelling group so two runs never interleave.
+#
+# COST: zero (runner minutes). Never add `set -x` here: the steps hold the deploy key and the token.
+
+name: Box sshd hardening (operator)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "status reads; dry-run says what apply would change; apply writes the drop-in and reloads sshd"
+        required: true
+        type: choice
+        default: status
+        options:
+          - status
+          - dry-run
+          - apply
+
+permissions:
+  contents: read
+
+concurrency:
+  group: box-sshd-hardening
+  cancel-in-progress: false
+
+jobs:
+  harden:
+    name: harden-sshd.sh on the production box (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # assume the read-only vault role via GitHub OIDC; no stored secrets
+    env:
+      MODE: ${{ inputs.mode }}
+      ASM_SECRET_ID: alethia/prod/env
+      ASM_REGION: eu-central-1
+    steps:
+      # Only the box door, its host-key helper and the script it sends; no token is left in
+      # .git/config in a job that holds the production host key.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts/ci/lib-box.sh
+            scripts/ci/box-known-hosts.sh
+            deploy/prod/ssh/harden-sshd.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.DEPLOY_READER_ROLE_ARN }}
+          aws-region: ${{ env.ASM_REGION }}
+
+      - name: Read the vault, write the SSH key and the tunnel route
+        run: |
+          set -euo pipefail
+          umask 077
+          json="$(aws secretsmanager get-secret-value --secret-id "$ASM_SECRET_ID" --region "$ASM_REGION" --query SecretString --output text)"
+          val() { printf '%s' "$json" | jq -r --arg k "$1" '.[$k] // ""'; }
+
+          key="$(val DEPLOY_SSH_PRIVATE_KEY)"
+          [ -n "$key" ] || { echo "::error::DEPLOY_SSH_PRIVATE_KEY is not in $ASM_SECRET_ID."; exit 1; }
+          while IFS= read -r line; do
+            [ -n "$line" ] && echo "::add-mask::$line"
+          done <<<"$key"
+          id="$(val DEPLOY_SSH_ACCESS_CLIENT_ID)"
+          secret="$(val DEPLOY_SSH_ACCESS_CLIENT_SECRET)"
+          [ -n "$id" ] && echo "::add-mask::$id"
+          [ -n "$secret" ] && echo "::add-mask::$secret"
+
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$key" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          unset key
+
+          # lib-box.sh's inputs, in the shape assemble-env.sh writes them for the deploy.
+          mkdir -p "$RUNNER_TEMP/box" && chmod 700 "$RUNNER_TEMP/box"
+          printf '%s\n' "$(val DEPLOY_HOST)" > "$RUNNER_TEMP/box/box-host"
+          printf '%s\n' "$(val DEPLOY_SSH_TUNNEL_HOST)" > "$RUNNER_TEMP/box/box-tunnel-host"
+          printf '%s\n%s\n' "$id" "$secret" > "$RUNNER_TEMP/box/box-tunnel-token"
+          unset id secret json
+
+      - name: Run on the box (over the tunnel)
+        env:
+          PROD_BOX_SSH_HOST_KEY: ${{ vars.PROD_BOX_SSH_HOST_KEY }}
+          # Forced: public 22 is closed, so there is no direct route to fall back to.
+          DEPLOY_SSH_TRANSPORT: tunnel
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          . scripts/ci/lib-box.sh
+          box_init "$RUNNER_TEMP/box"
+          case "$MODE" in
+            status | dry-run | apply) ;;
+            *) echo "::error::unknown mode '$MODE'"; exit 1 ;;
+          esac
+          rc=0
+          box "bash -s -- --$MODE" < deploy/prod/ssh/harden-sshd.sh || rc=$?
+          if [ "$rc" -eq 255 ]; then
+            echo "::error::ssh to the box failed (exit 255): the tunnel, the Access token, the deploy key or the host key was refused. Nothing ran on the box."
+          fi
+          exit "$rc"
+
+      - name: Delete the SSH key and the token
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/box" "$HOME/.ssh/deploy_key"

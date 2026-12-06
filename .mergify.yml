@@ -1,0 +1,43 @@
+# Mergify merges every ready PR into main once CI passes; nobody merges by hand.
+#
+# OUTSIDE CONTRIBUTIONS MERGE AFTER MAINTAINER REVIEW. Only a PR whose head branch lives in this
+# repository, or a fork PR a maintainer has labelled `maintainer-approved`, is queued. Same form as
+# alethialabs-io/alethialabs#8926.
+#
+# Same shape as alethialabs-io/web's (and the monorepo's dev queue): a non-draft PR with no unresolved
+# review threads is queued automatically, re-tested on top of main in the queue, and squash-merged
+# when `CI required` (shellcheck, actionlint, the self-tests, the compose render, and the
+# `Validate + test + IaC checks` of every IaC stack the PR touches) passes. `CI required` is also the
+# `protect-main` ruleset's required status check, so the two gates read the same aggregate. Do not
+# name a per-stack Validate check here: it is path-filtered (ci.yml `changes`), and a check that
+# never reports would hold every PR that does not touch that stack. Mergify
+# reads this file from main, so it binds from the first merge after it lands.
+#
+# A merge here changes what the NEXT production deploy runs, but deploys nothing by itself: every
+# workflow that reaches the box is dispatch-only (CI asserts it).
+queue_rules:
+  - name: main
+    batch_size: 1
+    queue_conditions:
+      - base = main
+      - "-draft"
+      - or:
+          - head-repo-full-name = alethialabs-io/ops
+          - label = maintainer-approved
+      - "#review-threads-unresolved = 0"
+    merge_conditions:
+      - "check-success=CI required"
+    merge_method: squash
+
+pull_request_rules:
+  - name: auto-queue every ready PR into main
+    conditions:
+      - base = main
+      - "-draft"
+      - or:
+          - head-repo-full-name = alethialabs-io/ops
+          - label = maintainer-approved
+      - "#review-threads-unresolved = 0"
+    actions:
+      queue:
+        name: main

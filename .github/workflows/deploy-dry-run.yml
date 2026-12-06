@@ -1,0 +1,151 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# THE DEPLOY DRY RUN (#7971 cutover step 2, P3). Dispatch only. It changes nothing anywhere.
+#
+# Would an ops deploy ship exactly what production runs today? It:
+#   - assembles .env from the vault ON THE RUNNER (scripts/ci/assemble-env.sh; no value printed);
+#   - builds the bundle (public docker-compose.yml at the sha + this repo's overlays);
+#   - checks every image exists at the sha;
+#   - runs `docker compose … config -q` over the bundle and that .env, on the runner;
+#   - compares the .env with the LIVE /opt/alethia/.env by per-key sha256 digest. The live digests are
+#     computed on the box; only key NAMES that differ are printed (scripts/ci/env-digest.sh).
+#
+# On the box it only READS (the three web image-tag files and the digests), over ssh with the host key
+# PINNED from the repository variable PROD_BOX_SSH_HOST_KEY (no accept-new; unset refuses). It writes
+# nothing there, starts or restarts nothing, and stages nothing into /opt/alethia-hosted.
+#
+# It needs, before it can run at all: the ops OIDC subject on alethia-deploy-reader (public #8068,
+# blocked by #6940), the repository variables DEPLOY_READER_ROLE_ARN and PROD_BOX_SSH_HOST_KEY.
+#
+# `console_sha` defaults to the head of the newest SUCCESSFUL public Deploy Console run, which is what
+# production runs. A mismatch on ALETHIA_IMAGE_TAG alone means the sha is not the live one.
+#
+# A CONSOLE-HOSTED BUNDLE. With the same optional inputs deploy.yml takes (console_digest,
+# console_hosted_digest, hosted_commit), it also runs deploy.yml's checks on them: the digests are
+# verified in the registry (scripts/ci/hosted-image.sh `verify`, reads only), the console is pinned in
+# the assembled .env and the SHADOW RULE applied (`apply`: ALETHIA_HOSTED_SHADOW=1 unless
+# HOSTED_CUTOVER_SIGNED_OFF is exactly `true`), the stack renders with it, and the release record is
+# printed to the log and the run summary. The two keys that pinning ADDS to .env are reported by name
+# and left out of the digest comparison; every other key must still be identical. Still nothing is
+# written anywhere: the record goes to the summary, not to the box.
+
+name: Deploy dry run
+
+on:
+  workflow_dispatch:
+    inputs:
+      console_sha:
+        description: "PUBLIC commit to dry-run (40 hex). Empty: the newest successful public Deploy Console run's commit."
+        required: false
+        type: string
+        default: ""
+      console_digest:
+        description: "Optional, as deploy.yml: sha256:<64 hex> of console:<console_sha>."
+        required: false
+        type: string
+        default: ""
+      console_hosted_digest:
+        description: "Optional, as deploy.yml: sha256:<64 hex> of console-hosted built FROM that console."
+        required: false
+        type: string
+        default: ""
+      hosted_commit:
+        description: "Optional, as deploy.yml: the alethialabs-io/hosted commit (40 hex) that built it."
+        required: false
+        type: string
+        default: ""
+
+# Its OWN group, not deploy.yml's `deploy-prod`: GitHub keeps one pending run per group, so a queued
+# dry run would silently replace a queued deploy. Overlapping a deploy is harmless; this only reads.
+concurrency:
+  group: deploy-dry-run
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # the read-only vault role via GitHub OIDC
+      actions: read # reads the public Deploy Console's newest successful run
+      packages: read # reads the PRIVATE console-hosted package's manifest and labels
+    env:
+      ASM_SECRET_ID: alethia/prod/env
+      ASM_REGION: eu-central-1
+      PROD_BOX_SSH_HOST_KEY: ${{ vars.PROD_BOX_SSH_HOST_KEY }}
+      # The ssh route (scripts/ci/lib-box.sh): empty = the tunnel when the vault has it, else direct.
+      DEPLOY_SSH_TRANSPORT: ${{ vars.DEPLOY_SSH_TRANSPORT }}
+    steps:
+      - name: Working directories (job env cannot read the runner context)
+        run: |
+          echo "OUT_DIR=$RUNNER_TEMP/dry-run" >> "$GITHUB_ENV"
+          echo "BUNDLE_DIR=$RUNNER_TEMP/bundle" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts/ci
+            deploy/prod
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Resolve the sha
+        id: sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.console_sha }}
+        run: |
+          set -euo pipefail
+          sha="$INPUT_SHA"
+          if [ -z "$sha" ]; then
+            sha="$(gh api 'repos/alethialabs-io/alethialabs/actions/workflows/deploy-console.yml/runs?branch=main&status=success&per_page=1' --jq '.workflow_runs[0].head_sha // ""')"
+            echo "no sha given: the newest successful public Deploy Console run deployed $sha"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve a 40-hex public sha"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # deploy.yml's checks on the dispatched digests; registry reads only.
+      - name: The console and console-hosted digests
+        id: verify
+        env:
+          CONSOLE_SHA: ${{ steps.sha.outputs.sha }}
+          CONSOLE_DIGEST: ${{ inputs.console_digest }}
+          HOSTED_DIGEST: ${{ inputs.console_hosted_digest }}
+          HOSTED_COMMIT: ${{ inputs.hosted_commit }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/hosted-image.sh verify
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.DEPLOY_READER_ROLE_ARN }}
+          aws-region: ${{ env.ASM_REGION }}
+
+      - name: The required list matches the deploy's own assertions
+        run: python3 scripts/ci/check-deploy-required-keys.py
+
+      - name: Assemble .env from the vault (on the runner; nothing printed)
+        env:
+          IMAGE_TAG: ${{ steps.sha.outputs.sha }}
+        run: bash scripts/ci/assemble-env.sh
+
+      - name: Dry run (compose config, digest comparison; reads only)
+        env:
+          IMAGE_TAG: ${{ steps.sha.outputs.sha }}
+          CONSOLE_SHA: ${{ steps.sha.outputs.sha }}
+          CONSOLE_DIGEST: ${{ inputs.console_digest }}
+          CONSOLE_DIGEST_VERIFIED: ${{ steps.verify.outputs.console_digest }}
+          HOSTED_DIGEST: ${{ inputs.console_hosted_digest }}
+          HOSTED_COMMIT: ${{ steps.verify.outputs.hosted_commit }}
+          HOSTED_CUTOVER_SIGNED_OFF: ${{ vars.HOSTED_CUTOVER_SIGNED_OFF }}
+        run: bash scripts/ci/deploy-dry-run.sh
+
+      - name: Delete the .env, the digests, the SSH key and the bundle
+        if: always()
+        run: rm -rf "$OUT_DIR" "$BUNDLE_DIR" "$HOME/.ssh/deploy_key"

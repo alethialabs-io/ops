@@ -1,0 +1,64 @@
+# Ingress behind a Cloudflare Tunnel. TLS terminates at Cloudflare's edge and
+# cloudflared forwards over HTTP, so Caddy is a plain-:80 internal path router (no
+# ACME, no ALETHIA_DOMAIN). It stitches the one origin for the self-host bundle from the path map
+# in apps/console/marketing-zones.json — keep the marketing path map here in
+# sync with that file and deploy/caddy/marketing.caddy.example.
+:80 {
+	encode zstd gzip
+
+	# Admin (internal staff support dashboard) on its own subdomain, gated by Cloudflare
+	# Access. Host-scoped, so every other hostname keeps the path-routing below. Needs the
+	# admin.<domain> DNS record + tunnel ingress rule (infra/cp-hetzner) + the Access app.
+	@admin host admin.alethialabs.io
+	handle @admin {
+		reverse_proxy admin:3000
+	}
+
+	# get.alethialabs.io → the console, which serves the CLI install scripts
+	# (`/` rewrites to /install.sh via apps/console/next.config.ts; /install.ps1 is a
+	# static file). Host-scoped and placed BEFORE the @marketing path-`/` rule so
+	# `curl -fsSL https://get.alethialabs.io | sh` isn't swallowed by the landing page.
+	# Needs the get.<domain> DNS record + tunnel ingress rule (infra/cp-hetzner).
+	@get host get.alethialabs.io
+	handle @get {
+		reverse_proxy app:3000
+	}
+
+	handle /docs* {
+		reverse_proxy docs:3000
+	}
+	# News, formerly the blog: the app's basePath is /news. Every old /blog URL, including the feed at
+	# /blog/feed.xml, answers a permanent 308 to the same path under /news with its query string, so
+	# links and feed subscribers keep working. The anchored regex matches the /blog segment only, so
+	# /blogroll would not be caught. Every Caddyfile that fronts the app carries this same redirect.
+	@blog_legacy path_regexp blog_legacy ^/blog(/.*)?$
+	handle @blog_legacy {
+		# `*` is required: a first argument starting with "/" is read as a path MATCHER, not the target.
+		redir * /news{re.blog_legacy.1}{?query} 308
+	}
+	@news path /news /news/*
+	handle @news {
+		reverse_proxy blog:3000
+	}
+
+	# Marketing zone (mirrors apps/console/marketing-zones.json). An authed `/` (Better
+	# Auth session cookie) hands off to the console for org resolution; anonymous `/`
+	# plus the curated marketing paths go to the marketing app. Must stay BEFORE the
+	# console catch-all.
+	@authed_root {
+		path /
+		header_regexp authcookie Cookie "(^|;\s*)(__Secure-)?better-auth\.session_token="
+	}
+	handle @authed_root {
+		reverse_proxy app:3000
+	}
+	@marketing path / /home /pricing /enterprise /open-source /brand /about /services /contact /contact/* /security /terms /imprint /privacy /privacy/* /cookies /consumer-rights /refunds /ai-transparency /acceptable-use /legal /legal/* /mkt-assets/* /robots.txt /sitemap.xml
+	handle @marketing {
+		reverse_proxy marketing:3000
+	}
+
+	# Console owns everything else — the /{org} wildcard + all app/api routes.
+	handle {
+		reverse_proxy app:3000
+	}
+}
