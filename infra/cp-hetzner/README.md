@@ -165,7 +165,7 @@ value cannot return by accident.
 Check it from any machine outside Hetzner:
 
 ```sh
-nc -zv -w5 91.99.15.217 22            # expect a timeout: the packet is dropped, not refused
+nc -zv -w5 "$(tofu output -raw server_ipv4)" 22   # expect a timeout: the packet is dropped, not refused
 curl -fsS -o /dev/null -w '%{http_code}\n' https://alethialabs.io/   # expect 200
 ```
 
@@ -210,7 +210,7 @@ MYIP="$(curl -fsS https://ipv4.icanhazip.com)"                    # your current
 tofu plan -out=tfplan -target=hcloud_firewall.web -var "ssh_allowed_cidrs=[\"$MYIP/32\"]"
 # read it: exactly 1 to change (hcloud_firewall.web: one rule added, tcp/22 from $MYIP/32); nothing else
 tofu apply tfplan
-ssh -i <deploy key> root@91.99.15.217                            # the box still accepts only the deploy key
+ssh -i <deploy key> root@"$(tofu output -raw server_ipv4)"       # the box still accepts only the deploy key
 ```
 
 Close it the same way as soon as you are done; the rule must not outlive the incident:
