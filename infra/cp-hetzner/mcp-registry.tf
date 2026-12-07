@@ -26,3 +26,20 @@ resource "cloudflare_record" "mcp_registry_dns_auth" {
   ttl     = 3600
   comment = "MCP Registry namespace io.alethialabs (alethialabs#6868)"
 }
+
+# Microsoft Entra custom-domain verification for alethialabs.io (alethialabs-io/alethialabs#8780).
+#
+# Publisher verification of the Alethia Entra apps requires alethialabs.io to be a verified domain in
+# the Alethia tenant; Entra checks for this apex TXT. Like the MCP record above, it sits on the apex
+# beside SPF and Google site verification, and SPF evaluators ignore it. Entra re-reads it only while
+# verifying, but removing it is harmless only after verification; keep it, because re-adding the
+# domain to a tenant asks for the same proof. `name` is the zone name for the importer reason stated
+# at the top of mail.tf.
+resource "cloudflare_record" "entra_domain_verification" {
+  zone_id = var.cloudflare_zone_id
+  name    = var.domain
+  type    = "TXT"
+  content = "\"MS=ms30665110\""
+  ttl     = 3600
+  comment = "Entra custom-domain verification for alethialabs.io (alethialabs#8780)"
+}
