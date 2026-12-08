@@ -44,7 +44,10 @@ already gone from 270587882865. CloudTrail trusted access enabled; `alethia-org-
 hand-made `alethia-card-guard` budget adopted (USD 1/10/50 actual, USD 5 forecast). member-trust
 phase A applied (3 imported, 3 changed); `alethia-sso` assumes `OrganizationAccountAccessRole` in
 all three members. The Activate credit amount and expiry are not exposed by any API: read them in
-Billing → Credits. Still open: P7–P12.
+Billing → Credits. P7 DONE the same day: the three bootstrap admin roles now trust
+`AWSReservedSSO_AdministratorAccess_d771aaef7c496775` (1 change each, applied with
+`TF_VAR_management_profile=alethia-sso`) and are assumable from the portal session. Still open:
+P8–P12.
 
 | # | Who | Step |
 |---|---|---|
