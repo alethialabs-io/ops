@@ -119,6 +119,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      infra-alethia-org: ${{ steps.diff.outputs.infra-alethia-org }}
       infra-aws-oidc: ${{ steps.diff.outputs.infra-aws-oidc }}
       infra-backup-account: ${{ steps.diff.outputs.infra-backup-account }}
       infra-books-archive: ${{ steps.diff.outputs.infra-books-archive }}
@@ -150,6 +151,12 @@ jobs:
           if [ "${all:-0}" = 1 ]; then out="$(bash scripts/ci/iac-changes.sh --all)"; else out="$(printf '%s\n' "$files" | bash scripts/ci/iac-changes.sh)"; fi
           echo "$out"
           printf '%s\n' "$out" >>"$GITHUB_OUTPUT"
+
+  infra-alethia-org:
+    name: infra/alethia-org
+    needs: changes
+    if: ${{ needs.changes.outputs.infra-alethia-org == 'true' }}
+    uses: ./.github/workflows/infra-alethia-org.yml
 
   infra-aws-oidc:
     name: infra/aws-oidc
@@ -190,7 +197,7 @@ jobs:
   required:
     name: CI required
     if: ${{ always() }}
-    needs: [shellcheck, actionlint, self-tests, render, changes, infra-aws-oidc, infra-backup-account, infra-books-archive, infra-cp-hetzner, infra-email-ses-account, infra-email-ses-bootstrap]
+    needs: [shellcheck, actionlint, self-tests, render, changes, infra-alethia-org, infra-aws-oidc, infra-backup-account, infra-books-archive, infra-cp-hetzner, infra-email-ses-account, infra-email-ses-bootstrap]
     runs-on: ubuntu-latest
     steps:
       # Every job must succeed. An infra leg may instead be SKIPPED, but only when `changes`
