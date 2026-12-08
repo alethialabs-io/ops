@@ -81,9 +81,9 @@ variable "trail_log_retention_days" {
 }
 
 variable "monthly_budget_usd" {
-  description = "The organization budget's monthly limit, in USD. The alerts are absolute (budget_alert_thresholds_usd), so this only sets the forecast alert's line."
+  description = "alethia-card-guard's monthly limit, in USD, and its FORECASTED alert's absolute line. 5, as the budget was created on 2026-12-08."
   type        = number
-  default     = 50
+  default     = 5
 }
 
 variable "budget_alert_thresholds_usd" {
@@ -104,4 +104,10 @@ variable "budget_alert_emails" {
     condition     = length(var.budget_alert_emails) > 0
     error_message = "budget_alert_emails must name at least one address: a budget nobody hears is no budget."
   }
+}
+
+variable "import_card_guard" {
+  description = "Adopt the existing alethia-card-guard budget with an import. Always true outside checks.tftest.hcl, which cannot read AWS."
+  type        = bool
+  default     = true
 }

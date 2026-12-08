@@ -27,7 +27,7 @@ CI only validates these stacks. An operator applies them.
 
 | Stack | Applied with | What |
 |---|---|---|
-| `.` | `AWS_PROFILE=alethia-sso` | The organization trail (`cloudtrail.tf`, `kms.tf`), the payer budget (`budget.tf`), and the maintainer's AdministratorAccess assignment on each member account (`identity-center.tf`, off until transfer day). |
+| `.` | `AWS_PROFILE=alethia-sso` | The organization trail (`cloudtrail.tf`, `kms.tf`), the payer budget `alethia-card-guard` (`budget.tf`, adopted by import), and the maintainer's AdministratorAccess assignment on each member account (`identity-center.tf`, off until transfer day). |
 | `member-trust/` | backend: `alethia-sso`; providers: `TF_VAR_base_profile` | `OrganizationAccountAccessRole` in each member, adopted with `import` and made to trust 270587882865. **Before transfer the base profile can only be TOVR's management account**, because that role trusts nothing else today. |
 
 ### Why member-trust has to run from the TOVR side
@@ -47,7 +47,8 @@ needs is a proposal only: [`proposals/tovr-scp-leave-exception.md`](proposals/to
 
 ## Apply
 
-Pre-transfer, in this order. Each apply is `plan -out`, read, then `apply` of that plan.
+**Status 2026-12-08: steps 1–3 are APPLIED** (trusted access on, trail logging, card-guard adopted,
+member-trust phase A applied and proven). Pre-transfer, in this order. Each apply is `plan -out`, read, then `apply` of that plan.
 
 ```bash
 cd infra/alethia-org
@@ -63,9 +64,9 @@ aws organizations enable-aws-service-access --service-principal cloudtrail.amazo
 # 2. The trail, its key and bucket, and the budget.
 tofu init -backend-config=backend.hcl
 tofu plan -out=tfplan
-#   expect: 11 to add, 0 to change, 0 to destroy
-#   (kms key + alias, bucket + ownership + public-access-block + versioning + encryption +
-#    lifecycle + policy, trail, budget). No check warnings.
+#   first apply (2026-12-08): 1 to import, 10 to add, 1 to change, 0 to destroy
+#   (import of alethia-card-guard + its USD 10/50 alerts; kms key + alias, bucket + ownership +
+#    public-access-block + versioning + encryption + lifecycle + policy, trail). Now: no changes.
 tofu apply tfplan
 
 # 3. member-trust phase A (TOVR management profile, once).
@@ -96,7 +97,8 @@ Transfer-day and post-transfer steps (assignments, phase B) are in the runbook.
 ## Cost
 
 About USD 1/month for the KMS key plus KMS and S3 request charges, all on credits. The first copy of
-management events is free. The budget is free (the account's second). Nothing here runs compute.
+management events is free. The budget is adopted, not added, so the account stays at two (free)
+budgets. Nothing here runs compute.
 
 ## Not done here
 

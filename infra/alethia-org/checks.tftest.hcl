@@ -19,6 +19,8 @@ provider "aws" {
 
 variables {
   budget_alert_emails = ["alerts@example.com"]
+  # budget.tf adopts alethia-card-guard with an import, which needs a real AWS read.
+  import_card_guard = false
 }
 
 override_data {
@@ -78,6 +80,11 @@ run "pre_transfer_posture" {
       sort([for n in aws_budgets_budget.org.notification : tostring(n.threshold) if n.threshold_type == "ABSOLUTE_VALUE" && n.notification_type == "ACTUAL"]) == sort(["1", "10", "50"])
     )
     error_message = "the budget must alert on ACTUAL spend at USD 1, 10 and 50."
+  }
+
+  assert {
+    condition     = aws_budgets_budget.org.name == "alethia-card-guard" && aws_budgets_budget.org.limit_amount == "5.0"
+    error_message = "the stack adopts the existing alethia-card-guard budget (USD 5), it does not create another."
   }
 
   assert {

@@ -12,7 +12,7 @@ output "trail_bucket" {
 }
 
 output "budget_name" {
-  description = "The organization budget (net of credits)."
+  description = "The organization budget, alethia-card-guard (net of credits)."
   value       = aws_budgets_budget.org.name
 }
 

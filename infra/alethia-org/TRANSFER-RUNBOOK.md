@@ -38,6 +38,14 @@ Who does each step: **[F]** = the founder (a root sign-in, a mailbox, or a decis
 
 ## Before transfer day (by 2026-12-11)
 
+**Status 2026-12-08:** P1–P4 and P6 DONE (P5 approved by the founder). Org o-6cmzyqfdo3 and Identity
+Center ssoins-6987761b2be4f8b3 verified as recorded; the orphaned TOVR Identity Center roles were
+already gone from 270587882865. CloudTrail trusted access enabled; `alethia-org-trail` logging; the
+hand-made `alethia-card-guard` budget adopted (USD 1/10/50 actual, USD 5 forecast). member-trust
+phase A applied (3 imported, 3 changed); `alethia-sso` assumes `OrganizationAccountAccessRole` in
+all three members. The Activate credit amount and expiry are not exposed by any API: read them in
+Billing → Credits. Still open: P7–P12.
+
 | # | Who | Step |
 |---|---|---|
 | P1 | F | `aws sso login --profile alethia-sso`. The cached token had expired on 2026-12-08, so the read-only checks below could not run. |
@@ -76,11 +84,8 @@ Who does each step: **[F]** = the founder (a root sign-in, a mailbox, or a decis
 
 ## After transfer: follow-ups
 
-1. **Delete the orphaned TOVR-IC roles in 270587882865** (`AWSReservedSSO_*_b4a018…`, `_2d06df…`,
-   `_ee0e07…`). They belong to TOVR's Identity Center, which no longer manages this account. Delete them
-   only after P7, so no bootstrap trust still names one. IAM refuses to delete `aws-reserved` roles
-   through the console. Use `aws iam delete-role` after detaching policies. guard-destroy backs them up
-   first.
+1. ~~Delete the orphaned TOVR-IC roles in 270587882865~~ — already gone (checked 2026-12-08: the
+   only `AWSReservedSSO_*` role there is `_d771aaef7c496775`, Alethia's).
 2. **Root emails of alethia-e2e and alethia-email** → `@alethialabs.io` aliases (root sign-in, or the
    Organizations "root access management" for members once all features are on). [F]
 3. **The weekly spend report would double-count AWS e2e.** After transfer the platform account is the
