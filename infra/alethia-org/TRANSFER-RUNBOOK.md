@@ -46,8 +46,10 @@ phase A applied (3 imported, 3 changed); `alethia-sso` assumes `OrganizationAcco
 all three members. The Activate credit amount and expiry are not exposed by any API: read them in
 Billing → Credits. P7 DONE the same day: the three bootstrap admin roles now trust
 `AWSReservedSSO_AdministratorAccess_d771aaef7c496775` (1 change each, applied with
-`TF_VAR_management_profile=alethia-sso`) and are assumable from the portal session. Still open:
-P8–P12.
+`TF_VAR_management_profile=alethia-sso`) and are assumable from the portal session. P10 DONE
+(read-only, TOVR management profile): TOVR's organization has one delegated administrator, a
+TOVR account, for one service; none of 556074788436, 604925221417 or 450956683176 is a delegated
+administrator, so nothing needs deregistering. Still open, all needing the founder: P8, P9, P11, P12.
 
 | # | Who | Step |
 |---|---|---|
