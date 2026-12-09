@@ -74,6 +74,7 @@ jobs:
       - run: bash scripts/ci/check-email-provider-keys.sh --self-test
       - run: python3 scripts/ci/check-deploy-required-keys.py
       - run: node scripts/deploy-failure-report.mjs --self-test
+      - run: node scripts/stripe-webhook-health.mjs --self-test
       - run: bash deploy/prod/backup/backup.sh --self-test
       - run: bash deploy/prod/backup/ops/setup-box.sh --self-test
       - run: bash deploy/prod/backup/ops/generate-age-identities.sh --self-test
