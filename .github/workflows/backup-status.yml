@@ -169,7 +169,9 @@ jobs:
     name: Upsert the backup status tracker
     needs: measure
     # A dispatch from another branch measured nothing by construction; it must not open an alarm.
-    if: ${{ !cancelled() && needs.measure.outputs.verdict != '' && github.ref == 'refs/heads/main' }}
+    # A measure job that crashed before it composed a verdict (run 47538147917, 2026-12-05: red in 4 s,
+    # tracker skipped) is reported as not-measured, so the monitor's own failure still opens the issue.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.measure.outputs.verdict != '' || needs.measure.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -179,7 +181,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       LABEL: tracker:backup-status
       TITLE: "ops: the off-box backup freshness check is not passing (B7)"
-      VERDICT: ${{ needs.measure.outputs.verdict }}
+      VERDICT: ${{ needs.measure.outputs.verdict || 'not-measured' }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Open, reopen, update or close the tracking issue
@@ -243,7 +245,7 @@ jobs:
       # for a measured failure and for a check that could not look. not-configured stays green (see
       # the header).
       - name: Fail the run when the check did not pass
-        if: needs.measure.outputs.verdict == 'fail' || needs.measure.outputs.verdict == 'not-measured'
+        if: env.VERDICT == 'fail' || env.VERDICT == 'not-measured'
         run: |
           echo "::error title=off-box backup::verdict ${VERDICT} — see the run summary and the tracker issue"
           exit 1

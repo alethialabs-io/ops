@@ -1,0 +1,168 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Stripe webhook delivery health (launch-readiness audit 2026-12-09, row A.3; VAT tracker W4
+# "Webhook failure alerting").
+#
+# Every two hours, ask Stripe whether any live event from the last 72 hours was NOT delivered to
+# production, and whether the production endpoint is still `enabled`. scripts/stripe-webhook-health.mjs
+# holds the logic and its --self-test; its header says why Stripe is asked rather than the console.
+#
+# THE ALARM is the same as backup-status.yml's: ONE tracking issue, keyed on the label
+# `tracker:stripe-webhooks` (never the title), opened or reopened and refreshed while the check is
+# not passing, closed when it passes; and a red run for `fail` and `not-measured`, because a red run
+# is what reaches a notification.
+#
+# CONFIGURATION: the repository secret STRIPE_WEBHOOK_MONITOR_KEY, a RESTRICTED live key with Read on
+# "Events" and "Webhook Endpoints" and nothing else (Stripe dashboard → Developers → API keys →
+# Create restricted key). Store it with `gh secret set STRIPE_WEBHOOK_MONITOR_KEY -R alethialabs-io/ops`.
+# Until it is set every run is `not-configured`: green, with a warning annotation, and no issue.
+# Optional variable STRIPE_WEBHOOK_URL overrides the production endpoint URL.
+#
+# COST: zero. Two read-only Stripe API calls per run.
+#
+# Never add `set -x` here: the check step holds the key.
+
+name: Stripe webhook health
+
+on:
+  schedule:
+    - cron: "41 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stripe-webhook-health
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Ask Stripe for undelivered events
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      verdict: ${{ steps.check.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Self-test
+        run: node scripts/stripe-webhook-health.mjs --self-test
+
+      - name: Check
+        id: check
+        env:
+          STRIPE_WEBHOOK_MONITOR_KEY: ${{ secrets.STRIPE_WEBHOOK_MONITOR_KEY }}
+          STRIPE_WEBHOOK_URL: ${{ vars.STRIPE_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          [ -n "$STRIPE_WEBHOOK_MONITOR_KEY" ] && echo "::add-mask::$STRIPE_WEBHOOK_MONITOR_KEY"
+          verdict="$(node scripts/stripe-webhook-health.mjs check --out stripe-webhook-health.json)"
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          if [ "$verdict" = "not-configured" ]; then
+            echo "::warning title=Stripe webhook monitor not configured::the repository secret STRIPE_WEBHOOK_MONITOR_KEY is not set — nothing was measured."
+          fi
+          {
+            echo '## Stripe webhook delivery'
+            echo
+            echo "Verdict: **$verdict**"
+            echo
+            echo '```json'
+            cat stripe-webhook-health.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the result
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: stripe-webhook-health-${{ github.run_id }}
+          path: stripe-webhook-health.json
+          if-no-files-found: error
+          retention-days: 30
+
+  tracker:
+    name: Upsert the Stripe webhook tracker
+    needs: check
+    # A check job that crashed before it produced a verdict is reported as not-measured: a monitor
+    # whose own failure goes quiet is the failure this exists to catch.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.check.outputs.verdict != '' || needs.check.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # download the check job's artifact
+      issues: write # the ONLY write this job holds
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LABEL: tracker:stripe-webhooks
+      TITLE: "ops: Stripe reports webhook deliveries production did not accept"
+      VERDICT: ${{ needs.check.outputs.verdict || 'not-measured' }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/stripe-webhook-health.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Fetch the result
+        if: needs.check.outputs.verdict != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: stripe-webhook-health-${{ github.run_id }}
+
+      - name: Open, reopen, update or close the tracking issue
+        run: |
+          set -euo pipefail
+          open="$(gh issue list --state open --label "$LABEL" --limit 100 --json number -q '.[].number')"
+          count="$(printf '%s' "$open" | grep -c . || true)"
+          if [ "${count:-0}" -gt 1 ]; then
+            echo "::error title=duplicate tracking issues::more than one open issue carries \`$LABEL\`: $(printf '%s' "$open" | tr '\n' ' ')— close all but one."
+            exit 1
+          fi
+          existing="$(printf '%s' "$open" | head -1)"
+          now="$(date -u +%Y-%m-%dT%H:%MZ)"
+
+          if [ "$VERDICT" = "pass" ]; then
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --comment "Every live Stripe event of the last 72 h was delivered as of $now ($RUN_URL). Closing; the next run that does not pass reopens this issue."
+              echo "closed #$existing"
+            fi
+            exit 0
+          fi
+          if [ "$VERDICT" = "not-configured" ] && [ -z "$existing" ]; then
+            echo "not configured and no open tracker; nothing to update"
+            exit 0
+          fi
+
+          if [ -f stripe-webhook-health.json ]; then
+            node scripts/stripe-webhook-health.mjs issue-body stripe-webhook-health.json > body.md
+          else
+            # shellcheck disable=SC2016 # the backticks are Markdown, not expansions
+            printf '**Verdict: `not-measured`**\n\nThe check job failed before it produced a result, so nothing was measured. That is not a pass.\n\nRun: %s\n' "$RUN_URL" > body.md
+          fi
+          if [ -z "$existing" ]; then
+            existing="$(gh api "repos/$GH_REPO/issues?state=closed&labels=$LABEL&sort=updated&direction=desc&per_page=1" --jq '.[0].number // ""')"
+            if [ -n "$existing" ]; then
+              gh issue reopen "$existing" --comment "Reopened by stripe-webhook-health.yml at $now: the check returned \`$VERDICT\`."
+              echo "reopened #$existing"
+            fi
+          fi
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --body-file body.md
+            echo "updated #$existing"
+          else
+            gh label create "$LABEL" --description "Upserted by stripe-webhook-health.yml" --color BFD4F2 2>/dev/null || true
+            gh issue create --title "$TITLE" --label "$LABEL" --body-file body.md
+          fi
+
+      - name: Fail the run when the check did not pass
+        if: env.VERDICT == 'fail' || env.VERDICT == 'not-measured'
+        run: |
+          echo "::error title=Stripe webhooks::verdict ${VERDICT} — see the run summary and the tracker issue"
+          exit 1
