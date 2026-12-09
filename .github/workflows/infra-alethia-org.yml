@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Static validation for infra/alethia-org (the Alethia AWS organization's management-account
+# resources: the organization trail and its key and bucket, the payer budget, the Identity Center
+# assignments on the member accounts) and its member-trust stack (OrganizationAccountAccessRole in
+# the three members). Credential-free by design: both are APPLIED BY AN OPERATOR
+# (infra/alethia-org/README.md). No apply job and no `id-token` permission.
+
+name: Infra - alethia org
+
+# Called by ci.yml (job `infra-alethia-org`), never on its own: see infra-backup-account.yml.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  TF_DIR: infra/alethia-org
+  TOFU_VERSION: "1.10.10"
+
+jobs:
+  validate:
+    name: Validate + test + IaC checks (no backend, no secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      # member-trust is validate-only: its whole job is three `import` blocks, which a
+      # credential-free plan cannot read.
+      - name: OpenTofu validate (member-trust)
+        working-directory: ${{ env.TF_DIR }}/member-trust
+        run: |
+          tofu init -backend=false
+          tofu validate
+
+      - name: OpenTofu validate + test
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          tofu init -backend=false
+          tofu validate
+          tofu test
+
+      - name: IaC checks (fmt + tflint + Trivy)
+        uses: ./.github/actions/iac-checks
+        with:
+          working-directory: ${{ env.TF_DIR }}

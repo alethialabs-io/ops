@@ -1,0 +1,11 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan*
+backend.hcl
+*.tfvars.json
+
+# Only already-public values (account ids) live in terraform.tfvars; the base profile is passed as
+# TF_VAR_base_profile and never written down.
+!terraform.tfvars
