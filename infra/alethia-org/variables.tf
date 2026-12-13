@@ -46,9 +46,10 @@ variable "assign_member_accounts" {
     Creates the AdministratorAccess assignment for the maintainer on every member account. Leave
     false until `aws organizations list-accounts` in THIS organization lists all of them: Identity
     Center cannot assign an account that is not a member, so an early apply fails part-way.
+    True since 2026-12-13: all three joined and the assignments were applied (runbook T6).
   EOT
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "identity_center_user_name" {

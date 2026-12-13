@@ -62,8 +62,8 @@ variable "trust_previous_management" {
   description = <<-EOT
     Phase A (true): the role trusts BOTH management accounts, so neither side is locked out while
     the accounts move. Phase B (false, after transfer and after alethia-sso has assumed the role in
-    all three accounts): only the Alethia management account.
+    all three accounts): only the Alethia management account. Phase B since 2026-12-13 (runbook T7).
   EOT
   type        = bool
-  default     = true
+  default     = false
 }
