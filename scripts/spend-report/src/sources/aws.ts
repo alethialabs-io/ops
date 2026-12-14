@@ -10,13 +10,15 @@ import type { Breakdown, CloudResult, LeakResult, LineItem } from "../types";
 /**
  * AWS spend from Cost Explorer `GetCostAndUsage`, through the `aws` CLI on the runner, for EVERY
  * account the report is given credentials to. A member account's Cost Explorer sees only that
- * account's spend, so the dedicated `alethia-e2e` account is read through its own reporter role and
- * the two readings are summed into the one AWS row (`combineAwsAccounts`).
+ * account's spend, but an Organization's PAYER (management) account sees every member's. So when an
+ * account is marked `payer` and reads, its figures ARE the AWS row and the members' own readings are
+ * not added on top (that would count the e2e account twice); without a readable payer the readings
+ * are summed (`combineAwsAccounts`).
  *
  * Calls, each billed by AWS at USD 0.01, PER ACCOUNT: one DAILY query grouped by SERVICE spanning
- * every window, one per `alethia:*` tag key over the last seven days, and — only with
- * `groupByLinkedAccount` — one grouped by LINKED_ACCOUNT. With the defaults and two accounts that is
- * eight requests a week.
+ * every window, one per `alethia:*` tag key over the last seven days, and — with
+ * `groupByLinkedAccount`, or always for a `payer` account — one grouped by LINKED_ACCOUNT. With the
+ * defaults, a payer and one member that is nine requests a week.
  */
 export interface AwsConfig {
 	/** Cost-allocation tag keys to break the last 7 days down by. */
@@ -44,6 +46,11 @@ export interface AwsAccount {
 	 * would silently read the platform account twice; `--profile` outranks them.
 	 */
 	profile?: string;
+	/**
+	 * This account is the Organization's payer, whose Cost Explorer already includes every member
+	 * account's spend. Its reading is always also grouped by LINKED_ACCOUNT, for the split.
+	 */
+	payer?: boolean;
 	/** Whether this account's credential step succeeded. */
 	ready: boolean;
 	/** Why it did not, naming the fix. */
@@ -55,6 +62,8 @@ export type AwsAccountResult =
 	| {
 			account: string;
 			status: "ok";
+			/** Read from the Organization's payer account: these figures include every member's. */
+			payer?: boolean;
 			currency: string;
 			last7: number;
 			prior7: number;
@@ -178,7 +187,7 @@ export async function readAwsAccount(w: ReportWindow, cfg: AwsConfig, account: A
 				notes.push(`Tag ${key} breakdown not readable — ${err instanceof Error ? err.message : String(err)}`);
 			}
 		}
-		if (cfg.groupByLinkedAccount) {
+		if (cfg.groupByLinkedAccount || account.payer) {
 			try {
 				const la = parseCeResults(await getCostAndUsage(w.last7Start, w.today, "Type=DIMENSION,Key=LINKED_ACCOUNT", profile));
 				breakdowns.push({ title: "Last 7 days by linked account", items: last7ByLabel(la.rows, w) });
@@ -189,6 +198,7 @@ export async function readAwsAccount(w: ReportWindow, cfg: AwsConfig, account: A
 		return {
 			account: name,
 			status: "ok",
+			...(account.payer ? { payer: true } : {}),
 			currency,
 			last7: b.last7,
 			prior7: b.prior7,
@@ -205,6 +215,9 @@ export async function readAwsAccount(w: ReportWindow, cfg: AwsConfig, account: A
 /**
  * Sums the per-account readings into the ONE AWS row the report shows. Pure.
  *
+ * - A readable PAYER account's reading is the whole row: its Cost Explorer already covers every
+ *   member account, so the members' own readings are not added again, and a note says so by name.
+ *
  * - Every readable account in the first readable account's currency is summed. MTD is unknown when
  *   any summed account's is (the 1st of the month), never a partial sum.
  * - With more than one account, each line item, breakdown and note is labelled with its account, and
@@ -217,6 +230,26 @@ export function combineAwsAccounts(results: AwsAccountResult[]): CloudResult {
 	const multi = results.length > 1;
 	const tag = (account: string, text: string) => (multi ? `${account}: ${text}` : text);
 	const ok = results.flatMap((r) => (r.status === "ok" ? [r] : []));
+	const payer = ok.find((r) => r.payer);
+	if (payer) {
+		const members = results.filter((r) => r !== payer).map((r) => r.account);
+		const inside = members.length
+			? [`${members.join(", ")} ${members.length === 1 ? "account is" : "accounts are"} inside the ${payer.account} account's consolidated (payer) figures, so ${members.length === 1 ? "it is" : "they are"} not added again.`]
+			: [];
+		return {
+			cloud: "aws",
+			status: "ok",
+			currency: payer.currency,
+			last7: payer.last7,
+			prior7: payer.prior7,
+			mtd: payer.mtd,
+			estimate: false,
+			lineItemBasis: "7d",
+			lineItems: payer.lineItems,
+			breakdowns: payer.breakdowns,
+			notes: [...inside, ...payer.notes],
+		};
+	}
 	const first = ok[0];
 	if (!first) {
 		const reason = results.map((r) => (r.status === "unreadable" ? tag(r.account, r.reason) : "")).filter(Boolean).join("; ");

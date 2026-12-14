@@ -29,24 +29,26 @@ secret was added.
 
 Per cloud:
 
-- **AWS**: two accounts, summed into one AWS line. The **platform** account (270587882865) is read
-  as `alethia-spend-reporter` from `infra/aws-oidc`. The **e2e** account (`alethia-e2e`,
-  556074788436) is read as `alethia-spend-reporter` from `infra/aws-e2e`. Both are member accounts,
-  and a member account's Cost Explorer shows only its own spend. So each account needs its own
-  reader. Under the AWS line, "Last 7 days by account" shows the split, and every service and
-  breakdown is labelled with its account. If one account cannot be read, the AWS line shows the
-  other account only. The first note under it says which account is missing and why. The AWS
-  threshold applies to the **sum**.
+- **AWS**: two accounts, one AWS line. The **platform** account (270587882865) is read as
+  `alethia-spend-reporter` from `infra/aws-oidc`. The **e2e** account (`alethia-e2e`,
+  556074788436) is read as `alethia-spend-reporter` from `infra/aws-e2e`. Since the AWS split
+  (2026-12-13) the platform account is the **payer** of the Alethia Organization, and a payer's Cost
+  Explorer shows every member account's spend. So the platform reading IS the AWS line, with "Last
+  7 days by linked account" showing the split, and the e2e reading is not added on top: the first
+  note under the AWS line says so. Only if the platform account cannot be read does the line fall
+  back to the e2e account's own reading, and the first note then names the missing account and
+  why. `SPEND_AWS_PLATFORM_IS_PAYER=false` restores the old behaviour, where both readings are
+  summed with each line labelled by its account. The AWS threshold applies to the line's total. The
+  e2e credentials are still needed for that account's leak scan.
   Per account: Cost Explorer `GetCostAndUsage`, `UnblendedCost`. One daily query grouped by
   `SERVICE`, and one 7-day query for each tag key in `SPEND_AWS_TAG_KEYS` (default
-  `alethia:project-id`, `alethia:environment-id`, `alethia:e2e-run`). A tag breakdown is useful only
-  after the tag is **activated** as a cost-allocation tag in Billing, in that account. Until then
-  every cost shows as `(untagged)`, and the email says so. AWS bills each Cost Explorer request at
-  USD 0.01, so the defaults cost 4 requests per account: 8 requests (USD 0.08) a week. The
-  organization's consolidated bill would show both accounts in one query, but it is read from the
-  management account, which this repository does not grant from.
-  `SPEND_AWS_GROUP_BY_LINKED_ACCOUNT=true` is meaningful only on an Organization's **payer**
-  account. On a member account that breakdown has one row.
+  `alethia:project-id`, `alethia:environment-id`, `alethia:e2e-run`). The payer adds one 7-day query
+  grouped by `LINKED_ACCOUNT`. A tag breakdown is useful only after the tag is **activated** as a
+  cost-allocation tag in Billing, which on a payer covers every member. Until then every cost
+  shows as `(untagged)`, and the email says so. AWS bills each Cost Explorer request at USD 0.01,
+  so the defaults cost 9 requests (USD 0.09) a week.
+  `SPEND_AWS_GROUP_BY_LINKED_ACCOUNT=true` adds the linked-account query to a non-payer account too,
+  where it has one row.
 - **Azure**: the Cost Management query API (`ActualCost`, daily, by `ServiceName`), scoped to the e2e
   subscription.
 - **GCP**: the Budget API stores a budget's **amount** but not its spend. Spend appears only in the
@@ -143,7 +145,8 @@ same `-target`s first. The plan should only **add** resources.
 | `SPEND_REPORTER_ROLE_ARN` | — | Output of step 2. Without it, the platform account is not readable **and the email cannot be sent**: the SES sender key is in AWS. |
 | `SPEND_REPORTER_E2E_ROLE_ARN` | — | Output of step 2b (`arn:aws:iam::556074788436:role/alethia-e2e/alethia-spend-reporter`). Without it, the AWS line covers the platform account only and says so. The workflow refuses credentials for any other account (`allowed-account-ids`). |
 | `SPEND_AWS_TAG_KEYS` | `alethia:project-id,alethia:environment-id,alethia:e2e-run` | Cost-allocation tags to break AWS spend down by. |
-| `SPEND_AWS_GROUP_BY_LINKED_ACCOUNT` | `false` | `true` on an Organization payer account. |
+| `SPEND_AWS_GROUP_BY_LINKED_ACCOUNT` | `false` | Also group a non-payer account by linked account. |
+| `SPEND_AWS_PLATFORM_IS_PAYER` | `true` | `false` sums the platform and e2e readings instead of taking the payer's consolidated one. |
 | `SPEND_AWS_LEAK_REGIONS` | `us-east-1` | Regions the AWS leak scan reads (the tagging API is regional; `us-east-1` is `e2e_region`). |
 | `SPEND_AZURE_CLIENT_ID` | — | Output of step 3. The tenant and subscription come from the existing `E2E_AZURE_TENANT_ID` and `E2E_AZURE_SUBSCRIPTION_ID`. |
 | `SPEND_GCP_WIF_PROVIDER`, `SPEND_GCP_SA_EMAIL`, `SPEND_GCP_BUDGET_SUBSCRIPTION`, `SPEND_GCP_BILLING_ACCOUNT` | — | From step 4. Plus `SPEND_GCP_WIF_PROVIDER`, the report's own provider; while it is unset the workflow falls back to `E2E_GCP_WIF_PROVIDER`, which admits only the public repo. |
