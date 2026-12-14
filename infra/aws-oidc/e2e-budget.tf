@@ -65,6 +65,15 @@ resource "aws_budgets_budget" "e2e_nightly" {
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
 
+  # This account's spend only. Since the AWS split (2026-12-13) this account is the Alethia
+  # Organization's payer, and a payer's budget with no filter counts EVERY member account — the
+  # e2e account, the email account — so the ceiling would trip on spend it was never sized for.
+  # Pinning it to this account keeps exactly the scope it had as a member.
+  cost_filter {
+    name   = "LinkedAccount"
+    values = [local.account_id]
+  }
+
   # Actual-spend alerts at 50 / 80 / 100 %.
   dynamic "notification" {
     for_each = toset([50, 80, 100])

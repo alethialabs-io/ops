@@ -118,8 +118,10 @@ check "e2e_budget_is_cost_capped" {
       aws_budgets_budget.e2e_nightly.time_unit == "MONTHLY",
       tonumber(aws_budgets_budget.e2e_nightly.limit_amount) > 0,
       tonumber(aws_budgets_budget.e2e_nightly.limit_amount) <= 500,
+      # On the Organization's payer, an unfiltered budget counts every member account.
+      contains(flatten([for f in aws_budgets_budget.e2e_nightly.cost_filter : f.values if f.name == "LinkedAccount"]), local.account_id),
     ])
-    error_message = "e2e budget must be a MONTHLY COST budget with a 0 < limit <= 500 USD cap."
+    error_message = "e2e budget must be a MONTHLY COST budget with a 0 < limit <= 500 USD cap, filtered to this account's LinkedAccount."
   }
 }
 
