@@ -41,8 +41,11 @@ push to `main` that touches `infra/email-ses/**`, as `alethia-ses-deployer` in t
 This stack creates IAM, so, like `infra/aws-e2e`, it is applied by hand and CI only validates it.
 `infra/email-ses` is left exactly as it is. Its retirement is a separate PR (see "Not done here").
 
-**Account access: a bootstrap role, the same as `infra/aws-e2e`.** The management account belongs
-to the organization, not to Alethia. The bootstrap uses its credentials once, to create
+**Account access: a bootstrap role, the same as `infra/aws-e2e`.** When this stack was written the
+account sat in another company's organization, whose management account was not Alethia's. Since
+the AWS split (2026-12-13) it is a member of Alethia's own organization, whose management (payer)
+account is the platform account, and `infra/alethia-org` (ops #51) manages that layer. The bootstrap used the
+management account's credentials once, to create
 `alethia-email-admin`. That role trusts only exact principal ARNs in the platform account
 (`ArnEquals` on `aws:PrincipalArn` under the account root). After the bootstrap, the maintainer's
 ordinary `alethia-sso` session does everything. The management account's ID is not written anywhere
@@ -456,5 +459,6 @@ fetch, idempotency on the SES message id, threading) is in alethialabs-io/alethi
   as the self-hosters' reference.
 - **Keyless sending** through the console's OIDC issuer, once `@repo/email` accepts an injected
   credential provider and marketing and admin have a way to use it. See "Sending credentials".
-- **An organization SCP** on `alethia-email`, for example a region lock, can only be attached from
-  the management account, so it is not in this repository.
+- **An organization SCP** on `alethia-email`, for example a region lock, is attached from the
+  management account. Since the AWS split that is Alethia's platform account, so it belongs in
+  `infra/alethia-org`, not in this stack. None is attached yet.
