@@ -21,6 +21,7 @@ set -euo pipefail
 
 # <ci job id> <path prefix> — the job id is also the workflow file's basename.
 STACKS=(
+	"infra-alethia-org infra/alethia-org/"
 	"infra-aws-oidc infra/aws-oidc/"
 	"infra-backup-account infra/backup-account/"
 	"infra-books-archive infra/books-archive/"
@@ -86,7 +87,7 @@ self_test() {
 
 	expect "an unrelated change runs no stack" "README.md
 deploy/prod/compose.yml" \
-		"infra-aws-oidc=false infra-backup-account=false infra-books-archive=false infra-cp-hetzner=false infra-email-ses-account=false infra-email-ses-bootstrap=false"
+		"infra-alethia-org=false infra-aws-oidc=false infra-backup-account=false infra-books-archive=false infra-cp-hetzner=false infra-email-ses-account=false infra-email-ses-bootstrap=false"
 	expect "no paths runs no stack" "" "infra-cp-hetzner=false infra-email-ses-bootstrap=false"
 	expect "infra/email-ses-account is not infra/email-ses" "infra/email-ses-account/main.tf" \
 		"infra-email-ses-account=true infra-email-ses-bootstrap=false"
@@ -95,10 +96,12 @@ deploy/prod/compose.yml" \
 	expect "a stack's own workflow file runs it" ".github/workflows/infra-books-archive.yml" \
 		"infra-books-archive=true infra-backup-account=false"
 	expect "shared config runs every stack" "infra/.tflint.hcl" \
-		"infra-aws-oidc=true infra-backup-account=true infra-books-archive=true infra-cp-hetzner=true infra-email-ses-account=true infra-email-ses-bootstrap=true"
+		"infra-alethia-org=true infra-aws-oidc=true infra-backup-account=true infra-books-archive=true infra-cp-hetzner=true infra-email-ses-account=true infra-email-ses-bootstrap=true"
 	expect "the composite action runs every stack" ".github/actions/iac-checks/action.yml" \
 		"infra-aws-oidc=true infra-email-ses-bootstrap=true"
 	expect "ci.yml runs every stack" ".github/workflows/ci.yml" "infra-cp-hetzner=true infra-books-archive=true"
+	expect "a nested stack dir runs its parent stack" "infra/alethia-org/member-trust/main.tf" \
+		"infra-alethia-org=true infra-aws-oidc=false"
 	expect "a deep path matches" "infra/cp-hetzner/tests/main.tftest.hcl" "infra-cp-hetzner=true infra-aws-oidc=false"
 
 	got="$(all)"

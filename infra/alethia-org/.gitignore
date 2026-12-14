@@ -1,0 +1,15 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan*
+backend.hcl
+*.tfvars.json
+
+# emails.auto.tfvars holds budget_alert_emails — personal addresses. A required variable, so its
+# absence fails loudly.
+emails.auto.tfvars
+
+# terraform.tfvars is committed HERE on purpose, overriding `**/terraform.tfvars` in
+# infra/.gitignore and the root one. Only already-public values live in it.
+!terraform.tfvars
