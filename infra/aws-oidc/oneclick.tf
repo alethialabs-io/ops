@@ -5,6 +5,13 @@
 # workflow (`.github/workflows/oneclick-aws.yml`, alethialabs#9040) assumes to create, check and
 # delete ONE CloudFormation stack from `deploy/oneclick/aws-cloudformation.yaml`.
 #
+# ALSO the applied self-host stack proof (alethialabs#8996, `.github/workflows/selfhost-stack-proof.yml`):
+# it applies `infra/selfhost/aws` with `extra_tags = {alethia-ci = oneclick}` and
+# `iam_path = /alethia-oneclick/`, so its creates fall under the same tag and IAM path as the
+# template's. The one thing the template never created is a standalone network interface; the
+# Ec2CreateNetworkInterface* statements and the ENI arm of Ec2ManageTagged are for it. Both
+# workflows share the oneclick-aws concurrency group, so neither sweeps the other.
+#
 # WHERE IT LIVES. Not in this stack's default account (the platform account, 270587882865): in the
 # e2e nightly account, 556074788436 (founder ruling Q3, 2026-12-08). Everything in this file goes
 # through the `aws.oneclick` provider below, which assumes `alethia-e2e-admin` in that account
@@ -227,6 +234,37 @@ data "aws_iam_policy_document" "oneclick_ci" {
     }
   }
 
+  # The self-host stack proof (alethialabs#8996) creates the instance's network interface itself
+  # (infra/selfhost/aws: aws_network_interface), so it can be tagged and its EIP associated before
+  # boot. Created only with the tag; it also names the subnet, held by the same request tag.
+  statement {
+    sid     = "Ec2CreateNetworkInterfaceTagged"
+    effect  = "Allow"
+    actions = ["ec2:CreateNetworkInterface"]
+    resources = [
+      "${local.oneclick_ec2_arn}:network-interface/*",
+      "${local.oneclick_ec2_arn}:subnet/*",
+    ]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/${local.oneclick_tag_key}"
+      values   = [local.oneclick_tag_value]
+    }
+  }
+
+  # …into the stack's own (tagged) security group only.
+  statement {
+    sid       = "Ec2NetworkInterfaceTaggedGroup"
+    effect    = "Allow"
+    actions   = ["ec2:CreateNetworkInterface"]
+    resources = ["${local.oneclick_ec2_arn}:security-group/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/${local.oneclick_tag_key}"
+      values   = [local.oneclick_tag_value]
+    }
+  }
+
   # RunInstances on its own: aws:RequestTag is a property of the whole request, so listing the
   # instance with the security group or launch template above would let a tagged launch name ANY
   # security group. The launch's other resources are held by the statements below.
@@ -313,7 +351,7 @@ data "aws_iam_policy_document" "oneclick_ci" {
     condition {
       test     = "StringEquals"
       variable = "ec2:CreateAction"
-      values   = ["CreateSecurityGroup", "AllocateAddress", "CreateLaunchTemplate", "RunInstances"]
+      values   = ["CreateSecurityGroup", "AllocateAddress", "CreateLaunchTemplate", "RunInstances", "CreateNetworkInterface"]
     }
   }
 
@@ -335,12 +373,15 @@ data "aws_iam_policy_document" "oneclick_ci" {
       "ec2:DeleteLaunchTemplate",
       "ec2:TerminateInstances",
       "ec2:GetConsoleOutput",
+      "ec2:DeleteNetworkInterface",
+      "ec2:ModifyNetworkInterfaceAttribute",
     ]
     resources = [
       "${local.oneclick_ec2_arn}:security-group/*",
       "${local.oneclick_ec2_arn}:elastic-ip/*",
       "${local.oneclick_ec2_arn}:launch-template/*",
       "${local.oneclick_ec2_arn}:instance/*",
+      "${local.oneclick_ec2_arn}:network-interface/*",
     ]
     condition {
       test     = "StringEquals"
