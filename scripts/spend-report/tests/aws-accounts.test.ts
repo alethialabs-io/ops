@@ -124,6 +124,45 @@ describe("combineAwsAccounts", () => {
 	});
 });
 
+describe("combineAwsAccounts with the Organization's payer account", () => {
+	const payer: AwsAccountResult = {
+		...platform,
+		payer: true,
+		last7: 35,
+		prior7: 20,
+		mtd: 57,
+		breakdowns: [
+			{
+				title: "Last 7 days by linked account",
+				items: [
+					{ label: "270587882865", amount: 20 },
+					{ label: "556074788436", amount: 15 },
+				],
+			},
+		],
+	};
+
+	it("takes the payer's consolidated figures and does NOT add the member's again", () => {
+		const r = reading(combineAwsAccounts([payer, e2e]));
+		expect(r).toMatchObject({ last7: 35, prior7: 20, mtd: 57 });
+		expect(r.breakdowns).toEqual(payer.breakdowns);
+		expect(r.lineItems).toEqual(payer.lineItems);
+		expect(r.notes[0]).toBe("e2e account is inside the platform account's consolidated (payer) figures, so it is not added again.");
+	});
+
+	it("still names the member when the member itself was unreadable", () => {
+		const r = reading(combineAwsAccounts([payer, { account: "e2e", status: "unreadable", reason: "AccessDenied" }]));
+		expect(r.last7).toBe(35);
+		expect(r.notes[0]).toBe("e2e account is inside the platform account's consolidated (payer) figures, so it is not added again.");
+	});
+
+	it("falls back to the member's own reading, said to be partial, when the payer is unreadable", () => {
+		const r = reading(combineAwsAccounts([{ account: "platform", status: "unreadable", reason: "AccessDenied" }, e2e]));
+		expect(r.last7).toBe(15);
+		expect(r.notes[0]).toBe("platform account not readable — AccessDenied. The AWS figures leave it out.");
+	});
+});
+
 describe("withProfile", () => {
 	it("passes --profile for a named-profile account and nothing for the ambient one", () => {
 		expect(withProfile(["ce", "get-cost-and-usage"], "spend-e2e")).toEqual(["ce", "get-cost-and-usage", "--profile", "spend-e2e"]);

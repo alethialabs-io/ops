@@ -81,10 +81,12 @@ async function main(): Promise<number> {
 	const awsReady = env("AWS_READY") === "true";
 	const awsReason = env("AWS_REASON") ?? "AWS credentials were not configured";
 	// Two accounts: the platform one through the ambient credentials (also the vault's), and the
-	// dedicated e2e account through the named profile its credential step wrote. Cost Explorer in a
-	// member account sees only that account, so neither reading covers the other.
+	// dedicated e2e account through the named profile its credential step wrote. Since the AWS split
+	// (2026-12-13) the platform account is the Alethia Organization's PAYER, so its Cost Explorer
+	// already covers the e2e account: the e2e reading is the fallback when the payer is unreadable,
+	// and the e2e credentials still drive that account's leak scan.
 	const awsAccounts: AwsAccount[] = [
-		{ name: "platform", ready: awsReady, reason: awsReason },
+		{ name: "platform", payer: env("SPEND_AWS_PLATFORM_IS_PAYER") !== "false", ready: awsReady, reason: awsReason },
 		{
 			name: "e2e",
 			profile: env("AWS_E2E_PROFILE") ?? "spend-e2e",
