@@ -53,10 +53,14 @@ name: Backup status (off-box freshness)
 
 on:
   schedule:
-    # 06:23 UTC: the nightly copy starts at 02:30 ±10 min and has hours to finish, and this lands
-    # before the programme ledger's 08:47 refresh so the same morning's reading reaches PROGRAMME.md.
+    # Every 3 hours at :23. It used to run once, at 06:23 UTC, after the 02:30 ±10 min nightly copy.
+    # GitHub fired that one schedule as much as 20 hours late (06:23 → 02:11 the next day, run
+    # 49444591115), so the only reading of a day landed BEFORE that night's copy, and the ledger,
+    # which judges the copy's age at its own snapshot instant, read a 27-hour-old copy as stale while
+    # a fresh one sat in the store. Eight readings a day keep a post-copy reading newest however late
+    # any single one fires. It only reads (pointer + manifests), so the extra runs cost nothing.
     # Off-minute per the repo's cron convention.
-    - cron: "23 6 * * *"
+    - cron: "23 */3 * * *"
   workflow_dispatch:
 
 permissions:
