@@ -31,7 +31,10 @@
 #   - CloudFormation: only stacks named `alethia-oneclick-ci-*`, created only with the stack tag
 #     alethia-ci=oneclick (CloudFormation copies stack tags onto the resources it creates).
 #   - EC2: every create must carry alethia-ci=oneclick (aws:RequestTag); every change and delete is
-#     on a resource that already carries it (aws:ResourceTag). Tags can be written only as part of
+#     on a resource that already carries it (aws:ResourceTag). The ONE exception is the launch
+#     template, which CloudFormation creates untagged: it may be created, deleted and launched from
+#     only when CloudFormation makes the call (aws:CalledVia), in the one-click region
+#     (Ec2LaunchTemplateViaCloudFormation, alethialabs#9289). Tags can be written only as part of
 #     one of those creates, or onto a resource that is already tagged, so an untagged resource cannot
 #     be pulled into reach by tagging it. Instances: t3.large only, Canonical's AMIs only.
 #   - IAM: create/delete/pass only on the path /alethia-oneclick/, the one managed policy the
@@ -220,12 +223,10 @@ data "aws_iam_policy_document" "oneclick_ci" {
     actions = [
       "ec2:CreateSecurityGroup",
       "ec2:AllocateAddress",
-      "ec2:CreateLaunchTemplate",
     ]
     resources = [
       "${local.oneclick_ec2_arn}:security-group/*",
       "${local.oneclick_ec2_arn}:elastic-ip/*",
-      "${local.oneclick_ec2_arn}:launch-template/*",
     ]
     condition {
       test     = "StringEquals"
@@ -313,15 +314,12 @@ data "aws_iam_policy_document" "oneclick_ci" {
     ]
   }
 
-  # RunInstances from the stack's own (tagged) launch template and security group only.
+  # RunInstances into the stack's own (tagged) security group only.
   statement {
-    sid     = "Ec2LaunchFromTagged"
-    effect  = "Allow"
-    actions = ["ec2:RunInstances"]
-    resources = [
-      "${local.oneclick_ec2_arn}:launch-template/*",
-      "${local.oneclick_ec2_arn}:security-group/*",
-    ]
+    sid       = "Ec2LaunchFromTagged"
+    effect    = "Allow"
+    actions   = ["ec2:RunInstances"]
+    resources = ["${local.oneclick_ec2_arn}:security-group/*"]
     condition {
       test     = "StringEquals"
       variable = "aws:ResourceTag/${local.oneclick_tag_key}"
@@ -370,7 +368,6 @@ data "aws_iam_policy_document" "oneclick_ci" {
       "ec2:AssociateAddress",
       "ec2:DisassociateAddress",
       "ec2:ReleaseAddress",
-      "ec2:DeleteLaunchTemplate",
       "ec2:TerminateInstances",
       "ec2:GetConsoleOutput",
       "ec2:DeleteNetworkInterface",
@@ -379,7 +376,6 @@ data "aws_iam_policy_document" "oneclick_ci" {
     resources = [
       "${local.oneclick_ec2_arn}:security-group/*",
       "${local.oneclick_ec2_arn}:elastic-ip/*",
-      "${local.oneclick_ec2_arn}:launch-template/*",
       "${local.oneclick_ec2_arn}:instance/*",
       "${local.oneclick_ec2_arn}:network-interface/*",
     ]
@@ -387,6 +383,60 @@ data "aws_iam_policy_document" "oneclick_ci" {
       test     = "StringEquals"
       variable = "aws:ResourceTag/${local.oneclick_tag_key}"
       values   = [local.oneclick_tag_value]
+    }
+  }
+
+  # ── EC2: the launch template, only through CloudFormation ───────────────────
+  # CloudFormation does NOT copy stack tags onto AWS::EC2::LaunchTemplate, so its
+  # CreateLaunchTemplate carries no alethia-ci=oneclick request tag and the template it creates
+  # carries no resource tag: no tag condition can ever match it (every oneclick-aws run until this
+  # statement died at the LaunchTemplate resource on AccessDenied, alethialabs#9289). Putting the
+  # CI tag into the customer-facing template is not the fix. Instead the launch template is held
+  # the way AWS recommends for a CloudFormation-made resource
+  # (https://repost.aws/knowledge-center/cloudformation-ec2-iam-runinstances): only when
+  # CloudFormation makes the call on this role's behalf (aws:CalledVia; the workflow's own direct
+  # calls never carry it), and only in the one-click region. CloudFormation in turn is reachable
+  # only for the alethia-oneclick-ci-* stacks above. The self-host stack proof
+  # (infra/selfhost/aws) uses no launch template, so it needs none of this.
+  #
+  # Not granted: ec2:CreateLaunchTemplateVersion and ec2:ModifyLaunchTemplate, which
+  # CloudFormation calls only on a stack UPDATE; this role cannot update a stack.
+  statement {
+    sid    = "Ec2LaunchTemplateViaCloudFormation"
+    effect = "Allow"
+    actions = [
+      "ec2:CreateLaunchTemplate",
+      "ec2:DeleteLaunchTemplate",
+    ]
+    resources = ["${local.oneclick_ec2_arn}:launch-template/*"]
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "aws:CalledVia"
+      values   = ["cloudformation.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.oneclick_region]
+    }
+  }
+
+  # …and the instance may be launched from such a template, again only by CloudFormation. The
+  # instance itself still needs the tag, t3.large and a Canonical AMI (statements above).
+  statement {
+    sid       = "Ec2LaunchFromTemplateViaCloudFormation"
+    effect    = "Allow"
+    actions   = ["ec2:RunInstances"]
+    resources = ["${local.oneclick_ec2_arn}:launch-template/*"]
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "aws:CalledVia"
+      values   = ["cloudformation.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.oneclick_region]
     }
   }
 
