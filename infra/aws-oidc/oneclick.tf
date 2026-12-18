@@ -327,7 +327,11 @@ data "aws_iam_policy_document" "oneclick_ci" {
     }
   }
 
-  # Canonical's Ubuntu AMIs only.
+  # Canonical's Ubuntu AMIs (and Amazon's own). Canonical publishes its Ubuntu images with the owner
+  # ALIAS `amazon`, and for such an image IAM evaluates `ec2:Owner` as "amazon", not as Canonical's
+  # account id: run 50347600549 was denied RunInstances on ami-08c2276ddb0b858b2 (owner 099720109477,
+  # alias amazon) with only the account id listed. Both values are accepted; the instance type,
+  # tag and launch-template statements still bound what can be launched (alethialabs#9289).
   statement {
     sid       = "Ec2LaunchCanonicalAmi"
     effect    = "Allow"
@@ -336,7 +340,7 @@ data "aws_iam_policy_document" "oneclick_ci" {
     condition {
       test     = "StringEquals"
       variable = "ec2:Owner"
-      values   = [local.oneclick_ami_owner]
+      values   = [local.oneclick_ami_owner, "amazon"]
     }
   }
 
