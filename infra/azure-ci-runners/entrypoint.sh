@@ -32,14 +32,16 @@ curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$tmp/gh.tgz" \
 	"https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/gh_${GH_CLI_VERSION}_linux_amd64.tar.gz"
 echo "${GH_CLI_SHA256}  $tmp/gh.tgz" | sha256sum -c - >/dev/null
 tar -xzf "$tmp/gh.tgz" -C "$tmp"
-sudo install -m 0755 "$tmp/gh_${GH_CLI_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh
+# Container Apps sets no_new_privileges, so sudo cannot work here: tools go under $HOME.
+install -d /home/runner/.local/bin /home/runner/hostedtoolcache
+install -m 0755 "$tmp/gh_${GH_CLI_VERSION}_linux_amd64/bin/gh" /home/runner/.local/bin/gh
 rm -rf "$tmp"
-# setup-node / setup-python install into the hosted-runner tool cache path.
-sudo install -d -o runner -g runner /opt/hostedtoolcache
+# setup-node / setup-python install into the tool cache that AGENT_TOOLSDIRECTORY names (below).
 
 # --- Stage 1: App key -> JIT runner config ---------------------------------------------------
 # The runner bundles Node (externals/node<N>); it signs the App JWT, so no extra tool is needed.
-node_bin="$(printf '%s\n' /home/runner/externals/node*/bin/node | sort -V | tail -n 1)"
+# externals/ also ships musl builds (node24_alpine) that cannot run on this glibc image.
+node_bin="$(printf '%s\n' /home/runner/externals/node*/bin/node | grep -v _alpine | sort -V | tail -n 1)"
 jit_file="$(mktemp)"
 chmod 600 "$jit_file"
 js="$(mktemp --suffix=.js)"
@@ -112,9 +114,9 @@ STAGE2
 
 exec env -i \
 	HOME=/home/runner USER=runner LANG=C.UTF-8 \
-	PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+	PATH=/home/runner/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
 	DEBIAN_FRONTEND=noninteractive ImageOS=ubuntu24 \
 	RUNNER_MANUALLY_TRAP_SIG=1 ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=1 \
-	AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache \
+	AGENT_TOOLSDIRECTORY=/home/runner/hostedtoolcache RUNNER_TOOL_CACHE=/home/runner/hostedtoolcache \
 	JIT_FILE="$jit_file" IDLE_LIMIT_SECONDS="$IDLE_LIMIT_SECONDS" \
 	/bin/bash -c "$stage2"
