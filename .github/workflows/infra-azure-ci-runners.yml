@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Static validation for infra/azure-ci-runners (the Container Apps runners for the private repos).
+# Credential-free by design: the stack is APPLIED BY AN OPERATOR through the credential broker
+# (README, "Turning it on"). No apply job, no `id-token` permission — fmt, validate, the posture
+# test (mocked providers), shellcheck of the entrypoint, tflint and Trivy only.
+
+name: Infra - azure ci runners
+
+# Called by ci.yml (job `infra-azure-ci-runners`), never on its own: `CI required` needs that leg.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  TF_DIR: infra/azure-ci-runners
+  TOFU_VERSION: "1.10.10"
+
+jobs:
+  validate:
+    name: Validate + test + IaC checks (no backend, no secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      # Proves: a public repository is refused, the group admits only the listed repos, the job
+      # scales to zero, authenticates as the GitHub App from Key Vault, and pins its image by digest.
+      - name: OpenTofu validate + test
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          tofu init -backend=false
+          tofu validate
+          tofu test
+
+      - name: shellcheck (runner entrypoint)
+        working-directory: ${{ env.TF_DIR }}
+        run: shellcheck entrypoint.sh
+
+      - name: IaC checks (fmt + tflint + Trivy)
+        uses: ./.github/actions/iac-checks
+        with:
+          working-directory: ${{ env.TF_DIR }}
