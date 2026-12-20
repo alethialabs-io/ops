@@ -53,10 +53,13 @@ retention short.
 
 ## What it cannot run: Docker
 
-Container Apps has no Docker daemon. Two private jobs need one:
+Container Apps has no Docker daemon, and it sets `no_new_privileges`, so **`sudo` cannot work** in a
+runner (it exits with 'The "no new privileges" flag is set'). Workflows on these runners install
+nothing system-wide: tools go under `$HOME` or `$RUNNER_TEMP`. Two private jobs needed one or the other:
 
 - `hosted` CI's `integration` job uses a Postgres **service container**. Its workflow PR replaces the
-  service with a Postgres 17 installed from the PGDG apt repository inside the job.
+  service with a rootless Postgres 17 started in the job from zonky's self-contained binaries (Maven
+  Central, version and SHA-256 pinned in the workflow).
 - `hosted`'s `overlay-image.yml` builds, pulls and boot-checks a container image. It **stays on
   `ubuntu-latest`** for now (so it remains blocked while the GitHub budget is exhausted). The planned
   follow-up is a second, Docker-capable pool: the same KEDA job, labelled `alethia-private-docker`,

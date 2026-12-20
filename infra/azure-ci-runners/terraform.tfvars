@@ -12,5 +12,5 @@ gh_cli_version = "2.108.0"
 gh_cli_sha256  = "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e"
 
 # Set both once the GitHub App exists and is installed (README, "Turning it on"), then re-plan:
-# github_app_id              = ""
-# github_app_installation_id = ""
+github_app_id              = "6313198"
+github_app_installation_id = "195268750"
