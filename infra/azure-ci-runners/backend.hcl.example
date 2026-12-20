@@ -1,0 +1,7 @@
+# Copy to backend.hcl (gitignored). The storage account is Entra-only, so use_azuread_auth is
+# required, not a preference.
+resource_group_name  = "alethia-tfstate"
+storage_account_name = "alethiatfstate"
+container_name       = "tfstate"
+key                  = "azure-ci-runners.tfstate"
+use_azuread_auth     = true

@@ -122,6 +122,7 @@ jobs:
     outputs:
       infra-alethia-org: ${{ steps.diff.outputs.infra-alethia-org }}
       infra-aws-oidc: ${{ steps.diff.outputs.infra-aws-oidc }}
+      infra-azure-ci-runners: ${{ steps.diff.outputs.infra-azure-ci-runners }}
       infra-backup-account: ${{ steps.diff.outputs.infra-backup-account }}
       infra-books-archive: ${{ steps.diff.outputs.infra-books-archive }}
       infra-cp-hetzner: ${{ steps.diff.outputs.infra-cp-hetzner }}
@@ -165,6 +166,12 @@ jobs:
     if: ${{ needs.changes.outputs.infra-aws-oidc == 'true' }}
     uses: ./.github/workflows/infra-aws-oidc.yml
 
+  infra-azure-ci-runners:
+    name: infra/azure-ci-runners
+    needs: changes
+    if: ${{ needs.changes.outputs.infra-azure-ci-runners == 'true' }}
+    uses: ./.github/workflows/infra-azure-ci-runners.yml
+
   infra-backup-account:
     name: infra/backup-account
     needs: changes
@@ -198,7 +205,7 @@ jobs:
   required:
     name: CI required
     if: ${{ always() }}
-    needs: [shellcheck, actionlint, self-tests, render, changes, infra-alethia-org, infra-aws-oidc, infra-backup-account, infra-books-archive, infra-cp-hetzner, infra-email-ses-account, infra-email-ses-bootstrap]
+    needs: [shellcheck, actionlint, self-tests, render, changes, infra-alethia-org, infra-aws-oidc, infra-azure-ci-runners, infra-backup-account, infra-books-archive, infra-cp-hetzner, infra-email-ses-account, infra-email-ses-bootstrap]
     runs-on: ubuntu-latest
     steps:
       # Every job must succeed. An infra leg may instead be SKIPPED, but only when `changes`

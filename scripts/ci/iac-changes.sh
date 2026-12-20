@@ -23,6 +23,7 @@ set -euo pipefail
 STACKS=(
 	"infra-alethia-org infra/alethia-org/"
 	"infra-aws-oidc infra/aws-oidc/"
+	"infra-azure-ci-runners infra/azure-ci-runners/"
 	"infra-backup-account infra/backup-account/"
 	"infra-books-archive infra/books-archive/"
 	"infra-cp-hetzner infra/cp-hetzner/"
