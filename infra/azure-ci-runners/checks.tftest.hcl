@@ -98,6 +98,12 @@ run "a_public_repository_is_refused" {
 run "no_runner_job_until_the_app_exists" {
   command = plan
 
+  # terraform.tfvars now carries the real App ids; this run pins the before-the-App state.
+  variables {
+    github_app_id              = ""
+    github_app_installation_id = ""
+  }
+
   assert {
     condition     = length(azurerm_container_app_job.runner) == 0
     error_message = "The job must not be created before the GitHub App and its key exist."
