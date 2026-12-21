@@ -134,6 +134,9 @@ jobs:
           SPEND_REPORT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           SPEND_REPORT_TO: ${{ vars.SPEND_REPORT_TO }}
           SPEND_REPORT_THRESHOLDS_EUR: ${{ vars.SPEND_REPORT_THRESHOLDS_EUR }}
+          # Credit-funded clouds and their remaining balance (scripts/spend-report/README.md). Unset, the
+          # founder's 2026-12-20 figures apply: AWS USD 1000, Azure USD 5000.
+          SPEND_REPORT_CREDITS: ${{ vars.SPEND_REPORT_CREDITS }}
           # Each cloud's readiness is its credential step's OUTCOME, and its reason names the fix.
           AWS_READY: ${{ steps.aws.outcome == 'success' }}
           AWS_REASON: ${{ vars.SPEND_REPORTER_ROLE_ARN == '' && 'SPEND_REPORTER_ROLE_ARN is unset (apply infra/aws-oidc, then set the variable)' || 'assuming SPEND_REPORTER_ROLE_ARN via OIDC failed - see the Configure AWS credentials step' }}

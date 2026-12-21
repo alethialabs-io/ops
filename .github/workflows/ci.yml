@@ -114,6 +114,36 @@ jobs:
           persist-credentials: false
       - run: bash scripts/ci/render-check.sh
 
+  # The weekly spend email's code (scripts/spend-report). Until 2026-12-21 nothing here ran its tests,
+  # so a change to the report reached main unchecked. The leak-list test replays the public repo's
+  # scope-key.sh (the sweepers' selector) against its TypeScript port, and ops carries no copy of
+  # scripts/e2e, so the file is fetched from the public repo's main: a drift fails the test instead
+  # of skipping it.
+  spend-report:
+    name: spend-report (types, lint, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @repo/spend-report...
+      - name: Fetch the sweepers' scope-key.sh from the public repo
+        run: |
+          set -euo pipefail
+          mkdir -p scripts/e2e/lib
+          curl -fsSL https://raw.githubusercontent.com/alethialabs-io/alethialabs/main/scripts/e2e/lib/scope-key.sh -o scripts/e2e/lib/scope-key.sh
+      - run: pnpm -C scripts/spend-report run check-types
+      - run: pnpm -C scripts/spend-report run lint
+      - run: pnpm -C scripts/spend-report run test
+
   # Which IaC stacks this change touches (scripts/ci/iac-changes.sh). A PR is diffed against its
   # merge commit's first parent, which is exactly what merging it would change; a push to main
   # against the commit it replaced. When either cannot be read, every stack runs.
@@ -207,7 +237,7 @@ jobs:
   required:
     name: CI required
     if: ${{ always() }}
-    needs: [shellcheck, actionlint, self-tests, render, changes, infra-alethia-org, infra-aws-oidc, infra-azure-ci-runners, infra-backup-account, infra-books-archive, infra-cp-hetzner, infra-email-ses-account, infra-email-ses-bootstrap]
+    needs: [shellcheck, actionlint, self-tests, render, spend-report, changes, infra-alethia-org, infra-aws-oidc, infra-azure-ci-runners, infra-backup-account, infra-books-archive, infra-cp-hetzner, infra-email-ses-account, infra-email-ses-bootstrap]
     runs-on: ubuntu-latest
     steps:
       # Every job must succeed. An infra leg may instead be SKIPPED, but only when `changes`
