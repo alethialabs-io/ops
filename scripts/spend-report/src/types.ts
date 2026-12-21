@@ -55,6 +55,11 @@ export interface CloudUnreadable {
 	cloud: CloudId;
 	status: "unreadable";
 	reason: string;
+	/**
+	 * Not an error: the cloud is deliberately not wired to the report yet (Alibaba until its credits
+	 * arrive). Shown as a plain status line, and not counted as "not readable" in the subject.
+	 */
+	notConnected?: boolean;
 }
 
 export type CloudResult = CloudReading | CloudUnreadable;
@@ -70,12 +75,53 @@ export interface Leak {
 	handle: string;
 	/** Which tag/label key produced the attribution. */
 	key: "project-id" | "e2e-run";
+	/**
+	 * `live`: a describe call confirmed it still exists. `unverified`: the describe could not answer
+	 * (no permission, a throttle, a type with no describe here), so it is listed as the tag index
+	 * reports it. Absent on clouds whose listing already returns only live resources (Hetzner).
+	 */
+	state?: "live" | "unverified";
+}
+
+/** A tagged resource that is already on its way out (a KMS key in its 7–30 day waiting period). Not a leak. */
+export interface ScheduledDeletion {
+	cloud: CloudId;
+	id: string;
+	kind: string;
+	handle: string;
+	/** `YYYY-MM-DD`, or null when the provider gives no date (an instance shutting down). */
+	deletionDate: string | null;
 }
 
 /** The leak scan of one cloud. */
 export type LeakResult =
-	| { cloud: CloudId; status: "ok"; leaks: Leak[]; scope: string }
+	| {
+			cloud: CloudId;
+			status: "ok";
+			leaks: Leak[];
+			scope: string;
+			/** Tagged resources already scheduled for deletion: shown once, not counted as leaks. */
+			scheduled?: ScheduledDeletion[];
+			/** Tagged resources a describe call found already deleted (the tag index lags by hours). */
+			ghosts?: number;
+	  }
 	| { cloud: CloudId; status: "unreadable"; reason: string };
 
 /** Per-cloud red-flag ceilings, EUR per seven days. */
 export type Thresholds = Record<CloudId, number>;
+
+/**
+ * A cloud that runs on promotional credits rather than cash. The remaining balance is a CONFIGURED
+ * figure (neither AWS promotional credits nor an Azure sponsorship expose their balance through an
+ * API this job can call), so it carries the date it was last read by a person.
+ */
+export interface CreditFunding {
+	/** Credit remaining at `asOf`, in `currency`. */
+	balance: number;
+	currency: string;
+	/** `YYYY-MM-DD` the balance was read. */
+	asOf: string;
+}
+
+/** The credit-funded clouds. A cloud listed here is held to its credit runway, not to a weekly EUR threshold. */
+export type Credits = Partial<Record<CloudId, CreditFunding>>;

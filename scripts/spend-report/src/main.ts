@@ -12,7 +12,7 @@
 import { appendFileSync } from "node:fs";
 import { render } from "@react-email/components";
 import { createElement } from "react";
-import { buildReport, parseThresholds } from "./aggregate";
+import { buildReport, parseCredits, parseThresholds } from "./aggregate";
 import { reportWindow } from "./dates";
 import { SpendReportEmail } from "./email";
 import { fetchEcbRates } from "./fx";
@@ -77,6 +77,8 @@ async function main(): Promise<number> {
 	const dryRun = env("SPEND_REPORT_DRY_RUN") === "1";
 	const to = env("SPEND_REPORT_TO") ?? "borislav@alethialabs.io";
 	const { thresholds, warnings } = parseThresholds(env("SPEND_REPORT_THRESHOLDS_EUR"));
+	const parsedCredits = parseCredits(env("SPEND_REPORT_CREDITS"));
+	warnings.push(...parsedCredits.warnings);
 
 	const awsReady = env("AWS_READY") === "true";
 	const awsReason = env("AWS_REASON") ?? "AWS credentials were not configured";
@@ -128,6 +130,7 @@ async function main(): Promise<number> {
 		leakResults: [...awsLeaks, hetzner.leaks],
 		fx: fx.fx,
 		thresholds,
+		credits: parsedCredits.credits,
 		warnings,
 	});
 	const text = renderText(report);

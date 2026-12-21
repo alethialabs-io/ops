@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { Delta, Report, ReportRow, TopItem } from "./aggregate";
-import { groupLeaks } from "./leaks";
+import { groupLeaks, groupScheduled, scheduledLine } from "./leaks";
 import { CLOUD_LABEL } from "./types";
 
 /** Formats an amount with its ISO currency code, two decimals: `EUR 12.30`. Null reads as `n/a`. */
@@ -27,9 +27,11 @@ export function basisLabel(basis: TopItem["basis"]): string {
 
 /** The one-line headline a cloud gets, readable or not. */
 export function cloudLine(r: ReportRow): string {
-	if (r.status === "unreadable") return `${r.label}: not readable — ${r.reason ?? "unknown reason"}`;
+	if (r.status === "unreadable") {
+		return r.notConnected ? `${r.label}: ${r.reason ?? "not connected yet"}` : `${r.label}: not readable — ${r.reason ?? "unknown reason"}`;
+	}
 	const cur = r.currency ?? "?";
-	const est = r.estimate ? " (estimate)" : "";
+	const est = `${r.estimate ? " (estimate)" : ""}${r.credit ? " (on credits)" : ""}`;
 	const native = cur === "EUR" ? "" : ` [${fmtMoney(r.last7, cur)}]`;
 	const mtd = r.mtd === null ? "" : ` · MTD ${fmtMoney(r.mtdEur, "EUR")}${cur === "EUR" ? "" : ` [${fmtMoney(r.mtd, cur)}]`}`;
 	return `${r.label}${est}: 7d ${fmtMoney(r.last7Eur, "EUR")}${native} · WoW ${fmtDelta(r.wow, cur)}${mtd}`;
@@ -42,9 +44,16 @@ export function subjectLine(rep: Report): string {
 	const flags = rep.flags.length > 0 ? ` — ${rep.flags.length} flag${rep.flags.length === 1 ? "" : "s"}` : "";
 	// An unreadable cloud contributes nothing to the total, so the subject says how many there were —
 	// otherwise a week where nothing could be read arrives as "EUR 0.00", which reads as good news.
-	const unreadable = rep.rows.filter((r) => r.status === "unreadable").length;
+	// A cloud that is not connected yet is not a failure to read one.
+	const unreadable = rep.rows.filter((r) => r.status === "unreadable" && !r.notConnected).length;
 	const gaps = unreadable > 0 ? ` — ${unreadable} of ${rep.rows.length} clouds not readable` : "";
-	return `Cloud spend, week to ${rep.window.weekEnding}: ${fmtMoney(rep.totals.last7Eur, "EUR")}${wowText}${flags}${gaps}`;
+	// Credit burn is real usage but not cash; the subject says which part is which.
+	const credit = rep.totals.creditLast7Eur;
+	const split =
+		credit > 0.005
+			? ` [${fmtMoney(rep.totals.last7Eur - credit, "EUR")} cash, ${fmtMoney(credit, "EUR")} on credits]`
+			: "";
+	return `Cloud spend, week to ${rep.window.weekEnding}: ${fmtMoney(rep.totals.last7Eur, "EUR")}${split}${wowText}${flags}${gaps}`;
 }
 
 /** Renders the whole report as plain text (the job summary and the run log). */
@@ -77,7 +86,7 @@ export function renderText(rep: Report): string {
 		const native = t.currency === "EUR" ? "" : ` [${fmtMoney(t.amount, t.currency)}]`;
 		out.push(`  ${String(i + 1).padStart(2)}. ${CLOUD_LABEL[t.cloud]} · ${t.label}: ${fmtMoney(t.amountEur, "EUR")}${native} (${basisLabel(t.basis)})`);
 	});
-	out.push("", "LEAK LIST (resources still carrying an e2e handle)");
+	out.push("", "LEAK LIST (resources still standing with an e2e handle, each confirmed by a describe call where the cloud allows it)");
 	const groups = groupLeaks(rep.leaks);
 	// "None found" only when something was actually LOOKED at — an all-unreadable scan is not a clean one.
 	if (groups.length === 0) out.push(rep.leakScans.some((s) => s.status === "ok") ? "  none found in the scanned scopes" : "  NOT KNOWN — no cloud could be scanned");
@@ -85,6 +94,11 @@ export function renderText(rep: Report): string {
 		out.push(`  ${CLOUD_LABEL[g.cloud]} · ${g.handle}: ${g.count} resource(s) — ${g.kinds.join(", ")}`);
 		for (const id of g.ids.slice(0, 20)) out.push(`      ${id}`);
 		if (g.ids.length > 20) out.push(`      … and ${g.ids.length - 20} more`);
+	}
+	const scheduled = groupScheduled(rep.scheduled);
+	if (scheduled.length > 0) {
+		out.push("  Not leaks — already on their way out:");
+		for (const g of scheduled) out.push(`      ${CLOUD_LABEL[g.cloud]} · ${scheduledLine(g)}`);
 	}
 	for (const s of rep.leakScans) {
 		out.push(`  scanned ${CLOUD_LABEL[s.cloud]}: ${s.status === "ok" ? s.detail : `NOT scanned — ${s.detail}`}`);

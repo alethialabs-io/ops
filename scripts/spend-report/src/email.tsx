@@ -5,8 +5,8 @@ import { Heading, Section, Text } from "@react-email/components";
 import { EmailLayout } from "@repo/email/components/layout";
 import { colors, fonts, text } from "@repo/email/components/theme";
 import type { CSSProperties } from "react";
-import type { Report } from "./aggregate";
-import { groupLeaks } from "./leaks";
+import { CREDIT_RUNWAY_FLAG_WEEKS, type Report } from "./aggregate";
+import { groupLeaks, groupScheduled, scheduledLine } from "./leaks";
 import { basisLabel, cloudLine, fmtDelta, fmtMoney, subjectLine } from "./render-text";
 import { CLOUD_LABEL } from "./types";
 
@@ -37,6 +37,7 @@ function H({ children }: { children: string }) {
 export function SpendReportEmail({ report }: { report: Report }) {
 	const rep = report;
 	const leakGroups = groupLeaks(rep.leaks);
+	const scheduledGroups = groupScheduled(rep.scheduled);
 	return (
 		<EmailLayout preview={subjectLine(rep)} legal="Sent weekly by spend-report.yml to the address in SPEND_REPORT_TO.">
 			<Text style={text.eyebrow}>Weekly cloud spend · week to {rep.window.weekEnding}</Text>
@@ -49,6 +50,9 @@ export function SpendReportEmail({ report }: { report: Report }) {
 					? ` Leaves out ${rep.totals.excludedFromLast7.map((c) => CLOUD_LABEL[c]).join(", ")} (no 7-day figure).`
 					: ""}
 				{rep.totals.includesEstimate ? " Includes the Hetzner estimate." : ""}
+				{rep.totals.creditLast7Eur > 0.005
+					? ` ${fmtMoney(rep.totals.creditLast7Eur, "EUR")} of it ran on credits; ${fmtMoney(rep.totals.last7Eur - rep.totals.creditLast7Eur, "EUR")} was cash.`
+					: ""}
 			</Text>
 
 			{rep.flags.length > 0 ? (
@@ -79,7 +83,7 @@ export function SpendReportEmail({ report }: { report: Report }) {
 							<tr key={r.cloud}>
 								<td style={cell}>{r.label}</td>
 								<td style={cell} colSpan={4}>
-									not readable — {r.reason}
+									{r.notConnected ? r.reason : `not readable — ${r.reason ?? "unknown reason"}`}
 								</td>
 							</tr>
 						) : (
@@ -87,7 +91,8 @@ export function SpendReportEmail({ report }: { report: Report }) {
 								<td style={cell}>
 									{r.label}
 									{r.estimate ? " (estimate)" : ""}
-									{r.flagged ? " — over threshold" : ""}
+									{r.credit ? " (on credits)" : ""}
+									{r.flagged ? (r.credit ? " — credit runway short" : " — over threshold") : ""}
 								</td>
 								<td style={num}>{fmtMoney(r.last7Eur, "EUR")}</td>
 								<td style={num}>{fmtMoney(r.last7, r.currency ?? "?")}</td>
@@ -159,6 +164,12 @@ export function SpendReportEmail({ report }: { report: Report }) {
 					</Text>
 				))
 			)}
+			{scheduledGroups.length > 0 ? (
+				<Text style={small}>
+					Not leaks, already on their way out:{" "}
+					{scheduledGroups.map((g) => `${CLOUD_LABEL[g.cloud]} · ${scheduledLine(g)}`).join(" · ")}
+				</Text>
+			) : null}
 			{rep.leakScans.map((s) => (
 				<Text key={`scan-${s.cloud}`} style={small}>
 					{CLOUD_LABEL[s.cloud]}: {s.status === "ok" ? `scanned ${s.detail}` : `NOT scanned — ${s.detail}`}
@@ -170,7 +181,8 @@ export function SpendReportEmail({ report }: { report: Report }) {
 				7 days = the last seven complete UTC days, {rep.window.last7Start} to {rep.window.weekEnding}. WoW compares them with the seven
 				before. EUR via ECB reference rates{rep.fx.date ? ` of ${rep.fx.date}` : " (unavailable this week)"}
 				{rep.fx.missing.length > 0 ? `; no rate for ${rep.fx.missing.join(", ")}` : ""}. Thresholds are EUR per 7 days per cloud
-				(SPEND_REPORT_THRESHOLDS_EUR).
+				(SPEND_REPORT_THRESHOLDS_EUR) and apply to clouds paid in cash. A cloud on credits (SPEND_REPORT_CREDITS) has no weekly cap: it
+				is flagged only when its configured balance would last under {CREDIT_RUNWAY_FLAG_WEEKS} weeks at this week&apos;s burn.
 			</Text>
 			{rep.warnings.map((w) => (
 				<Text key={w} style={small}>

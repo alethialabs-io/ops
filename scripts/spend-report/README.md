@@ -23,9 +23,11 @@ secret was added.
 | **EUR / native** | Each amount is shown in EUR (converted with the ECB reference rate of the day) and in the cloud's own currency. If no rate is available, the EUR column is `n/a`. |
 | **(estimate)** | Hetzner only. Hetzner has no billing API. The figure is the resources that exist **now**, priced at the project's own `GET /pricing` list prices (net, excl. VAT). A week is `min(hourly × 168, monthly)`. It does not count traffic, or anything created and deleted during the week. |
 | **not readable — reason** | That cloud could not be read this week. The reason names the variable or the refusal. The run still succeeds. |
-| **Red flags** | A cloud whose 7-day EUR spend is over its threshold, or any leaked resource. A cloud with only an MTD figure is held to `MTD × 7 / days elapsed`, and the flag says so. |
+| **not connected yet** | The cloud is deliberately not wired to the report (Alibaba, until its credits arrive). Not an error, and not counted as "not readable" in the subject. |
+| **(on credits)** | The cloud runs on promotional credits and has **no weekly cap** (founder ruling 2026-12-20: AWS and Azure). Its note gives the 7-day burn, the remaining balance from `SPEND_REPORT_CREDITS` with the date that figure was read, and the runway in weeks at this week's burn. The subject splits the total into cash and credits. |
+| **Red flags** | A cash-paid cloud whose 7-day EUR spend is over its threshold; a credit-funded cloud whose balance would last under 8 weeks at this week's burn; or any leaked resource. A cloud with only an MTD figure is held to `MTD × 7 / days elapsed`, and the flag says so. |
 | **Top 10 line items** | The largest services or resources across all clouds, in EUR, each labelled with its basis (7 days, month to date, est. 7 days). |
-| **Leak list** | Resources that still exist and carry an e2e handle: `alethia:project-id=e2e-*`, or `alethia:e2e-run=e2e-<run>-<attempt>` (`alethia_*` labels on Hetzner). This is the selector the sweepers use (`scripts/e2e/lib/scope-key.sh`), and a test fails if the two drift apart. AWS is scanned in `SPEND_AWS_LEAK_REGIONS`, in **each** AWS account, and each account gets its own "scanned" line. Hetzner is scanned across the whole project. Azure, GCP and Alibaba are **not** scanned. If no cloud could be scanned, the leak list says "not known". It never says "none found" in that case. |
+| **Leak list** | Resources that still exist and carry an e2e handle: `alethia:project-id=e2e-*`, or `alethia:e2e-run=e2e-<run>-<attempt>` (`alethia_*` labels on Hetzner). This is the selector the sweepers use (`scripts/e2e/lib/scope-key.sh`), and a test fails if the two drift apart. **On AWS every hit is then checked with a describe call** (`describeProbe` in `src/sources/aws.ts`), because the tagging API keeps listing a terminated instance, a deleted ENI or VPC endpoint for hours and a KMS key for its whole 7–30 day deletion window: 80 of the 84 "leaks" in the 2026-12-21 email were those. A resource found deleted is left out (and counted in the "scanned" line); a KMS key in `PendingDeletion` is shown once under "already on their way out" with its deletion date, not as a leak; a resource whose describe could not answer (no permission, a type with no describe here) stays in the list marked `(unverified)`, never dropped. AWS is scanned in `SPEND_AWS_LEAK_REGIONS`, in **each** AWS account, and each account gets its own "scanned" line. Hetzner is scanned across the whole project. Azure, GCP and Alibaba are **not** scanned. If no cloud could be scanned, the leak list says "not known". It never says "none found" in that case. |
 
 Per cloud:
 
@@ -40,7 +42,9 @@ Per cloud:
   why. `SPEND_AWS_PLATFORM_IS_PAYER=false` restores the old behaviour, where both readings are
   summed with each line labelled by its account. The AWS threshold applies to the line's total. The
   e2e credentials are still needed for that account's leak scan.
-  Per account: Cost Explorer `GetCostAndUsage`, `UnblendedCost`. One daily query grouped by
+  Per account: Cost Explorer `GetCostAndUsage`, `UnblendedCost`, **before credits**: every query
+  filters out the `Credit` and `Refund` record types, because CE posts the Activate credit as a
+  negative record when the month closes and a closed month would otherwise net to zero. One daily query grouped by
   `SERVICE`, and one 7-day query for each tag key in `SPEND_AWS_TAG_KEYS` (default
   `alethia:project-id`, `alethia:environment-id`, `alethia:e2e-run`). The payer adds one 7-day query
   grouped by `LINKED_ACCOUNT`. A tag breakdown is useful only after the tag is **activated** as a
@@ -59,9 +63,12 @@ Per cloud:
   If the billing account is **closed**, the email says so plainly.
 - **Hetzner**: the estimate above, for the project that `secrets.HCLOUD_TOKEN` belongs to (the e2e
   project). The production Hetzner project and the sandbox box are **not** included.
-- **Alibaba**: BSS `QueryBillOverview`, tried with the **existing** e2e RAM role. For now it reports
-  "not readable", for two reasons. The role's trust admits the `main` ref subject, not the
-  `spend-report` environment. And its policy has no `bss:*` permission. Neither is widened here.
+- **Alibaba**: not connected yet. While `E2E_ALIBABA_ROLE_ARN` / `E2E_ALIBABA_OIDC_PROVIDER_ARN`
+  are unset (they stay unset until the Alibaba credits arrive; setting an `E2E_*` variable is a
+  guarded spend switch) the line reads "not connected yet (waiting for credits)". Once they are set
+  it tries BSS `QueryBillOverview` with the **existing** e2e RAM role, which will report "not
+  readable" for two reasons: the role's trust admits the `main` ref subject, not the `spend-report`
+  environment, and its policy has no `bss:*` permission. Neither is widened here.
 
 ## Run it
 
@@ -141,7 +148,8 @@ same `-target`s first. The plan should only **add** resources.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SPEND_REPORT_TO` | `borislav@alethialabs.io` | The recipient. |
-| `SPEND_REPORT_THRESHOLDS_EUR` | `{"aws":30,"azure":15,"gcp":15,"hetzner":30,"alibaba":10}` | Red-flag limits, **EUR per 7 days**, as JSON. Name only the clouds you want to change, for example `{"aws":50}`. A malformed value falls back to the defaults, and the email says so. |
+| `SPEND_REPORT_THRESHOLDS_EUR` | `{"aws":30,"azure":15,"gcp":15,"hetzner":18,"alibaba":10}` | Red-flag limits, **EUR per 7 days**, as JSON, for clouds paid in **cash**. Hetzner's 18 is the founder's under-USD-20-a-week cap. Name only the clouds you want to change, for example `{"gcp":20}`. A malformed value falls back to the defaults, and the email says so. A credit-funded cloud ignores its entry. |
+| `SPEND_REPORT_CREDITS` | `{"aws":{"balance":1000,"currency":"USD","asOf":"2026-12-20"},"azure":{"balance":5000,"currency":"USD","asOf":"2026-12-20"}}` | The credit-funded clouds and their **remaining** balance, read by a person: AWS promotional credits (Billing → Credits) and an Azure sponsorship (microsoftazuresponsorships.com) expose no balance API this job can call. Name only the clouds you change; `{"gcp": {...}}` moves GCP onto credits when its grant lands, `{"aws": null}` takes AWS back to its cash threshold. Update `asOf` with the balance; the email prints it. |
 | `SPEND_REPORTER_ROLE_ARN` | — | Output of step 2. Without it, the platform account is not readable **and the email cannot be sent**: the SES sender key is in AWS. |
 | `SPEND_REPORTER_E2E_ROLE_ARN` | — | Output of step 2b (`arn:aws:iam::556074788436:role/alethia-e2e/alethia-spend-reporter`). Without it, the AWS line covers the platform account only and says so. The workflow refuses credentials for any other account (`allowed-account-ids`). |
 | `SPEND_AWS_TAG_KEYS` | `alethia:project-id,alethia:environment-id,alethia:e2e-run` | Cost-allocation tags to break AWS spend down by. |
