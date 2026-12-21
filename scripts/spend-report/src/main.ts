@@ -153,7 +153,7 @@ async function main(): Promise<number> {
 		// @repo/email's sendEmail LOGS AND RETURNS instead of throwing unless NODE_ENV=production, and
 		// logs instead of sending when no provider resolves. Both would turn a failed send into a green
 		// run, so the provider is pinned and production is asserted, not assumed.
-		if (process.env.NODE_ENV !== "production") throw new Error("NODE_ENV must be production for a real send (sendEmail swallows failures otherwise)");
+		if (env("NODE_ENV") !== "production") throw new Error("NODE_ENV must be production for a real send (sendEmail swallows failures otherwise)");
 		for (const [k, v] of Object.entries(ses)) setEnv(k, v);
 		setEnv("EMAIL_PROVIDER", "ses");
 		setEnv("ALETHIA_DEPLOYMENT_MODE", "hosted");
