@@ -12,7 +12,7 @@
 import { appendFileSync } from "node:fs";
 import { render } from "@react-email/components";
 import { createElement } from "react";
-import { buildReport, parseThresholds } from "./aggregate";
+import { buildReport, parseCredits, parseThresholds } from "./aggregate";
 import { reportWindow } from "./dates";
 import { SpendReportEmail } from "./email";
 import { fetchEcbRates } from "./fx";
@@ -77,6 +77,8 @@ async function main(): Promise<number> {
 	const dryRun = env("SPEND_REPORT_DRY_RUN") === "1";
 	const to = env("SPEND_REPORT_TO") ?? "borislav@alethialabs.io";
 	const { thresholds, warnings } = parseThresholds(env("SPEND_REPORT_THRESHOLDS_EUR"));
+	const parsedCredits = parseCredits(env("SPEND_REPORT_CREDITS"));
+	warnings.push(...parsedCredits.warnings);
 
 	const awsReady = env("AWS_READY") === "true";
 	const awsReason = env("AWS_REASON") ?? "AWS credentials were not configured";
@@ -128,6 +130,7 @@ async function main(): Promise<number> {
 		leakResults: [...awsLeaks, hetzner.leaks],
 		fx: fx.fx,
 		thresholds,
+		credits: parsedCredits.credits,
 		warnings,
 	});
 	const text = renderText(report);
@@ -150,7 +153,7 @@ async function main(): Promise<number> {
 		// @repo/email's sendEmail LOGS AND RETURNS instead of throwing unless NODE_ENV=production, and
 		// logs instead of sending when no provider resolves. Both would turn a failed send into a green
 		// run, so the provider is pinned and production is asserted, not assumed.
-		if (process.env.NODE_ENV !== "production") throw new Error("NODE_ENV must be production for a real send (sendEmail swallows failures otherwise)");
+		if (env("NODE_ENV") !== "production") throw new Error("NODE_ENV must be production for a real send (sendEmail swallows failures otherwise)");
 		for (const [k, v] of Object.entries(ses)) setEnv(k, v);
 		setEnv("EMAIL_PROVIDER", "ses");
 		setEnv("ALETHIA_DEPLOYMENT_MODE", "hosted");

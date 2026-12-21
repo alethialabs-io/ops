@@ -3,9 +3,9 @@
 
 import { bucketDaily, sortItems, type DailyRow } from "../aggregate";
 import { normaliseDay, type ReportWindow } from "../dates";
-import { isRecord, num, runJson } from "../exec";
+import { isRecord, num, run, runJson } from "../exec";
 import { awsLeaksFromMappings } from "../leaks";
-import type { Breakdown, CloudResult, LeakResult, LineItem } from "../types";
+import type { Breakdown, CloudResult, Leak, LeakResult, LineItem, ScheduledDeletion } from "../types";
 
 /**
  * AWS spend from Cost Explorer `GetCostAndUsage`, through the `aws` CLI on the runner, for EVERY
@@ -135,6 +135,14 @@ export function withProfile(args: string[], profile: string | undefined): string
 	return profile ? [...args, "--profile", profile] : args;
 }
 
+/**
+ * Every Cost Explorer query leaves out Credit and Refund records. AWS runs on promotional credits
+ * (founder ruling 2026-12-20), and CE posts the credit as a NEGATIVE record when the month closes:
+ * with it included, a closed month nets to zero and the report would say AWS cost nothing. The
+ * figure that matters for a credit-funded cloud is what it BURNS, which is usage before credits.
+ */
+export const CE_EXCLUDE_CREDITS = JSON.stringify({ Not: { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit", "Refund"] } } });
+
 /** Runs one paginated GetCostAndUsage. */
 async function getCostAndUsage(start: string, end: string, groupBy: string, profile: string | undefined): Promise<unknown[]> {
 	const pages: unknown[] = [];
@@ -151,6 +159,8 @@ async function getCostAndUsage(start: string, end: string, groupBy: string, prof
 			"UnblendedCost",
 			"--group-by",
 			groupBy,
+			"--filter",
+			CE_EXCLUDE_CREDITS,
 			"--output",
 			"json",
 		];
@@ -171,7 +181,7 @@ export async function readAwsAccount(w: ReportWindow, cfg: AwsConfig, account: A
 		const svc = parseCeResults(await getCostAndUsage(w.queryStart, w.today, "Type=DIMENSION,Key=SERVICE", profile));
 		const b = bucketDaily(svc.rows, w);
 		const currency = svc.currency ?? "USD";
-		const notes: string[] = [];
+		const notes: string[] = ["Usage before credits: Cost Explorer's Credit and Refund records are left out, so this is what the account burns."];
 		if (svc.estimated) notes.push("Cost Explorer marks part of this period as estimated (the most recent ~24h settle later).");
 
 		const breakdowns: Breakdown[] = [];
@@ -314,11 +324,21 @@ export async function scanAwsAccountLeaks(cfg: AwsConfig, account: AwsAccount, l
 				if (isRecord(out) && Array.isArray(out.ResourceTagMappingList)) mappings.push(...out.ResourceTagMappingList);
 			}
 		}
+		const tagged = awsLeaksFromMappings(mappings.filter(isRecord));
+		const verified = await verifyAwsLeaks(tagged, account.profile);
+		const unverifiedReasons = [...new Set(verified.leaks.flatMap((l) => (l.state === "unverified" && l.reason ? [l.reason] : [])))];
+		const detail = [
+			`${prefix}tagging API in ${cfg.leakRegions.join(", ")}, each hit checked with a describe call`,
+			verified.ghosts > 0 ? `${verified.ghosts} already-deleted resource(s) the tagging API still lists left out` : "",
+			unverifiedReasons.length > 0 ? `could not confirm some: ${unverifiedReasons.slice(0, 3).join("; ")}` : "",
+		].filter(Boolean);
 		return {
 			cloud: "aws",
 			status: "ok",
-			leaks: awsLeaksFromMappings(mappings.filter(isRecord)),
-			scope: `${prefix}tagging API in ${cfg.leakRegions.join(", ")}`,
+			leaks: verified.leaks.map((l) => ({ cloud: l.cloud, id: l.id, kind: l.kind, handle: l.handle, key: l.key, ...(l.state ? { state: l.state } : {}) })),
+			scheduled: verified.scheduled,
+			ghosts: verified.ghosts,
+			scope: detail.join(" — "),
 		};
 	} catch (err) {
 		return { cloud: "aws", status: "unreadable", reason: `${prefix}${err instanceof Error ? err.message : String(err)}` };
@@ -353,4 +373,215 @@ export async function readVault(secretId: string, region: string): Promise<Recor
 		if (typeof v === "string" && v !== "") keys[k] = v;
 	}
 	return keys;
+}
+
+/** What one describe call says about a resource the tagging API attributed to an e2e run. */
+export type LeakVerdict =
+	| { state: "live" }
+	| { state: "gone" }
+	| { state: "scheduled"; deletionDate: string | null }
+	| { state: "unverified"; reason: string };
+
+/** How to ask AWS about one resource: the CLI call, the error that means "it does not exist", and how to read an answer. */
+export interface DescribeProbe {
+	args: string[];
+	gone: RegExp;
+	read: (out: unknown) => LeakVerdict;
+}
+
+/** Turns a provider timestamp (ISO string or epoch seconds) into `YYYY-MM-DD`. */
+export function isoDay(v: unknown): string | null {
+	if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
+	if (typeof v === "number" && Number.isFinite(v)) return new Date(v * 1000).toISOString().slice(0, 10);
+	return null;
+}
+
+/** Reads a nested field by path, or undefined. */
+function at(v: unknown, ...path: (string | number)[]): unknown {
+	let cur: unknown = v;
+	for (const p of path) {
+		if (typeof p === "number") {
+			if (!Array.isArray(cur)) return undefined;
+			cur = cur[p];
+		} else {
+			if (!isRecord(cur)) return undefined;
+			cur = cur[p];
+		}
+	}
+	return cur;
+}
+
+/** `live` unless the state string is one of `goneStates` / `endingStates`. */
+function byState(state: unknown, goneStates: string[], endingStates: string[] = []): LeakVerdict {
+	const s = typeof state === "string" ? state.toLowerCase() : "";
+	if (s === "") return { state: "unverified", reason: "the describe answered without a state" };
+	if (goneStates.includes(s)) return { state: "gone" };
+	if (endingStates.includes(s)) return { state: "scheduled", deletionDate: null };
+	return { state: "live" };
+}
+
+/** Present in the answer ⇒ live; an empty list ⇒ gone. */
+function present(list: unknown): LeakVerdict {
+	return Array.isArray(list) && list.length > 0 ? { state: "live" } : { state: "gone" };
+}
+
+/** The EC2 id-specific NotFound codes (InvalidInstanceID.NotFound, InvalidVpcEndpointId.NotFound, …). */
+const EC2_GONE = /Invalid[A-Za-z]+\.NotFound|NatGatewayNotFound/;
+
+/**
+ * The describe call for a resource ARN, or null for a type this report has no describe for (it is
+ * then listed as `unverified`, never dropped). Every call is read-only; the spend-reporter roles
+ * hold exactly these Describe/Get actions (infra/aws-oidc/spend-reporter.tf in this repo,
+ * infra/aws-e2e/spend-reporter.tf in the public one).
+ */
+export function describeProbe(arn: string): DescribeProbe | null {
+	const parts = arn.split(":");
+	const service = parts[2] ?? "";
+	const region = parts[3] || "us-east-1";
+	const resource = parts.slice(5).join(":");
+	// The type ends at the first `/` or `:` (`instance/i-1`, `subgrp:name`, `log-group:/aws/eks/x`).
+	const sep = resource.search(/[:/]/);
+	const type = sep === -1 ? resource : resource.slice(0, sep);
+	const id = sep === -1 ? "" : resource.slice(sep + 1);
+	const r = ["--region", region, "--output", "json"];
+	const ec2 = (cmd: string, idFlag: string, read: (o: unknown) => LeakVerdict): DescribeProbe => ({
+		args: ["ec2", cmd, idFlag, id, ...r],
+		gone: EC2_GONE,
+		read,
+	});
+	switch (`${service}:${type}`) {
+		case "kms:key":
+			return {
+				args: ["kms", "describe-key", "--key-id", arn, ...r],
+				gone: /NotFoundException/,
+				read: (o) => {
+					const state = at(o, "KeyMetadata", "KeyState");
+					if (state === "PendingDeletion" || state === "PendingReplicaDeletion") {
+						return { state: "scheduled", deletionDate: isoDay(at(o, "KeyMetadata", "DeletionDate")) };
+					}
+					return typeof state === "string" ? { state: "live" } : { state: "unverified", reason: "kms describe-key answered without a KeyState" };
+				},
+			};
+		case "ec2:instance":
+			return ec2("describe-instances", "--instance-ids", (o) =>
+				byState(at(o, "Reservations", 0, "Instances", 0, "State", "Name"), ["terminated"], ["shutting-down"]),
+			);
+		case "ec2:vpc-endpoint":
+			return ec2("describe-vpc-endpoints", "--vpc-endpoint-ids", (o) => byState(at(o, "VpcEndpoints", 0, "State"), ["deleted"], ["deleting"]));
+		case "ec2:network-interface":
+			return ec2("describe-network-interfaces", "--network-interface-ids", (o) => present(at(o, "NetworkInterfaces")));
+		case "ec2:launch-template":
+			return ec2("describe-launch-templates", "--launch-template-ids", (o) => present(at(o, "LaunchTemplates")));
+		case "ec2:vpc":
+			return ec2("describe-vpcs", "--vpc-ids", (o) => present(at(o, "Vpcs")));
+		case "ec2:subnet":
+			return ec2("describe-subnets", "--subnet-ids", (o) => present(at(o, "Subnets")));
+		case "ec2:security-group":
+			return ec2("describe-security-groups", "--group-ids", (o) => present(at(o, "SecurityGroups")));
+		case "ec2:volume":
+			return ec2("describe-volumes", "--volume-ids", (o) => byState(at(o, "Volumes", 0, "State"), ["deleted"], ["deleting"]));
+		case "ec2:natgateway":
+			return ec2("describe-nat-gateways", "--nat-gateway-ids", (o) => byState(at(o, "NatGateways", 0, "State"), ["deleted"], ["deleting"]));
+		case "logs:log-group": {
+			const name = id.replace(/:\*$/, "");
+			return {
+				args: ["logs", "describe-log-groups", "--log-group-name-prefix", name, ...r],
+				gone: /ResourceNotFoundException/,
+				read: (o) => {
+					const groups = at(o, "logGroups");
+					return Array.isArray(groups) && groups.some((g) => isRecord(g) && g.logGroupName === name) ? { state: "live" } : { state: "gone" };
+				},
+			};
+		}
+		case "iam:policy":
+			return { args: ["iam", "get-policy", "--policy-arn", arn, "--output", "json"], gone: /NoSuchEntity/, read: () => ({ state: "live" }) };
+		case "iam:role":
+			return {
+				args: ["iam", "get-role", "--role-name", id.split("/").pop() ?? id, "--output", "json"],
+				gone: /NoSuchEntity/,
+				read: () => ({ state: "live" }),
+			};
+		case "rds:subgrp":
+			return {
+				args: ["rds", "describe-db-subnet-groups", "--db-subnet-group-name", id, ...r],
+				gone: /DBSubnetGroupNotFoundFault/,
+				read: (o) => present(at(o, "DBSubnetGroups")),
+			};
+		case "events:rule": {
+			// rule/<name> on the default bus, rule/<bus>/<name> on any other.
+			const segs = id.split("/");
+			const name = segs.pop() ?? id;
+			const bus = segs.length > 0 ? ["--event-bus-name", segs.join("/")] : [];
+			return { args: ["events", "describe-rule", "--name", name, ...bus, ...r], gone: /ResourceNotFoundException/, read: () => ({ state: "live" }) };
+		}
+		case "eks:cluster":
+			return {
+				args: ["eks", "describe-cluster", "--name", id, ...r],
+				gone: /ResourceNotFoundException/,
+				read: (o) => byState(at(o, "cluster", "status"), [], ["deleting"]),
+			};
+		default:
+			return null;
+	}
+}
+
+/** Asks AWS about one resource. Never throws: a failed describe is `unverified` with the CLI's reason. */
+export async function verifyAwsResource(
+	arn: string,
+	profile: string | undefined,
+	exec: (cmd: string, args: string[]) => Promise<string> = run,
+): Promise<LeakVerdict> {
+	const probe = describeProbe(arn);
+	if (!probe) return { state: "unverified", reason: "no describe call for this resource type here" };
+	try {
+		const out = await exec("aws", withProfile(probe.args, profile));
+		return probe.read(out.trim() === "" ? {} : JSON.parse(out));
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		if (probe.gone.test(msg)) return { state: "gone" };
+		// Name the cause, not the resource: one denied action is usually the reason for every row.
+		const code = /\(([A-Za-z.]+)\)/.exec(msg)?.[1] ?? "describe failed";
+		return { state: "unverified", reason: `${probe.args[0]} ${probe.args[1]}: ${code}` };
+	}
+}
+
+/** Runs `fn` over `items` with at most `limit` in flight, keeping order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+	const out: R[] = new Array<R>(items.length);
+	let next = 0;
+	const worker = async () => {
+		while (next < items.length) {
+			const i = next++;
+			const item = items[i];
+			if (item !== undefined) out[i] = await fn(item);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	return out;
+}
+
+/**
+ * Checks every tagged resource with a describe call. The tagging API keeps listing a terminated
+ * instance, a deleted ENI or VPC endpoint for hours, and a KMS key for its whole 7–30 day waiting
+ * period — 80 of the 84 "leaks" in the 2026-12-21 email were those. Result: the leaks that are
+ * still standing (or could not be checked, marked so), the ones scheduled for deletion, and how
+ * many were already gone. Never throws.
+ */
+export async function verifyAwsLeaks(
+	tagged: Leak[],
+	profile: string | undefined,
+	exec?: (cmd: string, args: string[]) => Promise<string>,
+): Promise<{ leaks: (Leak & { reason?: string })[]; scheduled: ScheduledDeletion[]; ghosts: number }> {
+	const verdicts = await mapLimit(tagged, 8, (l) => verifyAwsResource(l.id, profile, exec));
+	const leaks: (Leak & { reason?: string })[] = [];
+	const scheduled: ScheduledDeletion[] = [];
+	let ghosts = 0;
+	tagged.forEach((l, i) => {
+		const v = verdicts[i];
+		if (!v || v.state === "unverified") leaks.push({ ...l, state: "unverified", reason: v?.state === "unverified" ? v.reason : "not checked" });
+		else if (v.state === "live") leaks.push({ ...l, state: "live" });
+		else if (v.state === "scheduled") scheduled.push({ cloud: l.cloud, id: l.id, kind: l.kind, handle: l.handle, deletionDate: v.deletionDate });
+		else ghosts += 1;
+	});
+	return { leaks, scheduled, ghosts };
 }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Alethia Labs <legal@alethialabs.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { CloudId, Leak } from "./types";
+import type { CloudId, Leak, ScheduledDeletion } from "./types";
 
 /**
  * Which e2e run a resource belongs to, by the SAME rule the sweepers use — a port of
@@ -82,10 +82,32 @@ export function groupLeaks(leaks: Leak[]): { cloud: CloudId; handle: string; cou
 		const g = groups.get(k) ?? { cloud: l.cloud, handle: l.handle, count: 0, kinds: new Set<string>(), ids: [] };
 		g.count += 1;
 		g.kinds.add(l.kind);
-		g.ids.push(l.id);
+		g.ids.push(l.state === "unverified" ? `${l.id} (unverified)` : l.id);
 		groups.set(k, g);
 	}
 	return [...groups.values()]
 		.map((g) => ({ ...g, kinds: [...g.kinds].sort() }))
 		.sort((a, b) => a.cloud.localeCompare(b.cloud) || a.handle.localeCompare(b.handle));
+}
+
+/**
+ * Collapses resources scheduled for deletion into one line per cloud, kind and date — 70 KMS keys in
+ * their waiting period are one fact ("scheduled for deletion"), not 70 leaks.
+ */
+export function groupScheduled(items: ScheduledDeletion[]): { cloud: CloudId; kind: string; deletionDate: string | null; count: number }[] {
+	const groups = new Map<string, { cloud: CloudId; kind: string; deletionDate: string | null; count: number }>();
+	for (const s of items) {
+		const k = `${s.cloud}\u0000${s.kind}\u0000${s.deletionDate ?? ""}`;
+		const g = groups.get(k) ?? { cloud: s.cloud, kind: s.kind, deletionDate: s.deletionDate, count: 0 };
+		g.count += 1;
+		groups.set(k, g);
+	}
+	return [...groups.values()].sort(
+		(a, b) => a.cloud.localeCompare(b.cloud) || a.kind.localeCompare(b.kind) || (a.deletionDate ?? "").localeCompare(b.deletionDate ?? ""),
+	);
+}
+
+/** The text a scheduled-deletion group reads as: `12 kms:key scheduled for deletion on 2026-12-28`. */
+export function scheduledLine(g: { kind: string; deletionDate: string | null; count: number }): string {
+	return `${g.count} ${g.kind} scheduled for deletion ${g.deletionDate ? `on ${g.deletionDate}` : "(in progress)"}`;
 }

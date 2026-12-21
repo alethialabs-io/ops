@@ -81,7 +81,10 @@ function rpcTimestamp(): string {
 /** Reads Alibaba. Never throws. */
 export async function readAlibaba(w: ReportWindow, cfg: AlibabaConfig): Promise<CloudResult> {
 	if (!cfg.roleArn || !cfg.oidcProviderArn) {
-		return { cloud: "alibaba", status: "unreadable", reason: "E2E_ALIBABA_ROLE_ARN / E2E_ALIBABA_OIDC_PROVIDER_ARN are unset" };
+		// Not an error. Alibaba is deliberately not wired yet: its e2e variables stay unset until the
+		// credits arrive (setting E2E_* variables is a guarded spend switch), so there is nothing to
+		// read and nothing is broken.
+		return { cloud: "alibaba", status: "unreadable", notConnected: true, reason: "not connected yet (waiting for credits)" };
 	}
 	let creds: { id: string; secret: string; token: string };
 	try {
