@@ -109,6 +109,11 @@ case "$SALES_PROVIDER" in
   stripe|paddle) ;;
   *) echo "::error::BILLING_PROVIDER must be stripe or paddle (got '$SALES_PROVIDER')."; exit 1 ;;
 esac
+# Connector auto-pairing (lib/connectors/pairing-server.ts): the keyless setup script hands the ids it
+# created back to the open connect sheet. ON by default here (founder ruling 2026-12-29: on everywhere,
+# minimum friction). Not a secret, so it lives in this tracked script, not the vault; a vault value
+# overrides (anything but "true" switches it off: the sheet omits --pair, POST /api/connectors/pair 404s).
+PAIRING_ENABLED="$(val ALETHIA_CONNECTOR_PAIRING_ENABLED)"; PAIRING_ENABLED="${PAIRING_ENABLED:-true}"
 SES_TOPIC_ARNS="$(val ALETHIA_SES_EVENTS_TOPIC_ARNS)"
 SES_TOPIC_ARNS="${SES_TOPIC_ARNS:-arn:aws:sns:eu-central-1:604925221417:alethia-ses-events}"
 
@@ -204,6 +209,9 @@ emit() { printf '%s=%s\n' "$1" "$(val "${2:-$1}")"; }
   emit BREAKGLASS_OPERATORS
   emit BREAKGLASS_ACCESS_PROXY_SECRET
   emit ALETHIA_BREAKGLASS_ORPHAN_CLEAN_ENABLED
+  # Connector auto-pairing: defaulted to "true" above, a vault value overrides. The public Deploy
+  # Console job emits the same line; without it here, arming this deploy would turn pairing off.
+  echo "ALETHIA_CONNECTOR_PAIRING_ENABLED=$PAIRING_ENABLED"
   # Reconcile/GC tunables — safe code defaults (converge 5m; log 30d; fleet_actions 90d), set
   # only to override.
   emit ALETHIA_CONVERGE_MIN_AGE_MINUTES
